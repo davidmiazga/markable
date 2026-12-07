@@ -1,0 +1,7 @@
+# Archived docs: old requirements and plans. Current goals: docs/GOALS-v1.0.md
+docs/_archive-2026-12-07/
+# Earlier archive of stale session trackers and requirement snapshots (2026-09-22)
+planning/old/
+# Leftover Beads lock file (Beads was removed 2026-11-19)
+.beads/
+.beads.gate.lock

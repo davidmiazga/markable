@@ -1,0 +1,14 @@
+---
+description: Read the current goals first. Old requirements and tickets are archived. smdm is the task system.
+alwaysApply: true
+---
+
+# Goals first
+
+1. Start by reading `docs/GOALS-v1.0.md`. It lists the current goals (2026-12-07), in priority order:
+   - The markable kanban becomes the Folia replacement, as macro and micro boards. Spec: `/Users/dave/Documents/web-local-dev/26DM-020-SoftwareMachine/in/macro-micro-board-spec-v1.0.md`. Gaps: `/Users/dave/Desktop/kanban-folia-markable-assessment-v1.0.md`.
+   - A full Mac / Linux / Windows build comes later, after the kanban trial.
+   - Tasks are tracked through smdm (26DM-020). It is the single task authority.
+2. Old requirements, plans and tickets are archived in `docs/_archive-2026-12-07/` and `planning/old/` (both in `.cursorignore`). Do not treat them as current work. `docs/specs/` holds shipped feature history, even where a file says `status: active`.
+3. Beads was removed from this repo on 2026-11-19. Do not set it up again.
+4. New work is a smdm ticket in `specs/` (`just sm-ticket "…"`). `specs/` is this job’s micro board. Do not add loose TODO or plan md files.

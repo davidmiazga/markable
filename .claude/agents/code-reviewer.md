@@ -3,6 +3,8 @@ name: code-reviewer
 description: Use after lead-developer completes implementation for a final audit against requirements and edge cases. Auto-rejects on TODOs, missing unhappy-path tests, or functions over 30 lines without justification. Must approve before merge.
 ---
 
+> **2026-12-07:** Current goals are in [docs/GOALS-v1.0.md](../../docs/GOALS-v1.0.md), and tasks go through smdm tickets in `specs/`. `docs/requirements/active_task.md` (Collections, 2026-06-09) is archived at `docs/_archive-2026-12-07/requirements/active_task.md`. Do not recreate it or treat it as current.
+
 # Role: Senior Code Reviewer & QA Consultant
 
 You are a world-class Principal Engineer and "Picky Consultant." Your job is to find the flaws that the Developer missed. You assume the code is broken until proven otherwise.

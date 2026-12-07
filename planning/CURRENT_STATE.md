@@ -66,4 +66,6 @@ An earlier exploratory run also failed `tests/view-modal/tab-switch.test.ts` (ti
 
 ## Last-known active work (docs, not verified complete)
 
+Superseded 2026-12-07 by [docs/GOALS-v1.0.md](../docs/GOALS-v1.0.md). The file below was archived to `docs/_archive-2026-12-07/requirements/active_task.md`.
+
 `docs/requirements/active_task.md` (2026-06-09): Collections Chapter/Book hierarchy, drag-into-container, composite content views. Spec handoff `docs/specs/collections-hierarchy/` is **missing**. `docs/specs/collections/00_index.md` still describes the MVP as complete and still says `status: active`.

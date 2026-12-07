@@ -14,6 +14,6 @@ Stale session trackers, completed requirement snapshots, and historical handoffs
 | [EXECUTION.md](EXECUTION.md) | Software-machine contract |
 | [old/README.md](old/README.md) | Archive index |
 
-Last-known product requirement (not yet implemented as a spec): [`docs/requirements/active_task.md`](../docs/requirements/active_task.md) — Collections hierarchy / composite views (2026-06-09). The referenced `docs/specs/collections-hierarchy/` directory does not exist.
+**Current goals:** [`docs/GOALS-v1.0.md`](../docs/GOALS-v1.0.md) (2026-12-07). The earlier “last-known product requirement”, Collections hierarchy / composite views (2026-06-09), was archived to [`docs/_archive-2026-12-07/requirements/active_task.md`](../docs/_archive-2026-12-07/requirements/active_task.md).
 
 End-user help stays in `src-tauri/help/`. Operator notes stay in [`docs/build-notes/`](../docs/build-notes/) and [`docs/testing.md`](../docs/testing.md).

@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-**Current planning truth:** [planning/README.md](planning/README.md). Verified repo/test state: [planning/CURRENT_STATE.md](planning/CURRENT_STATE.md). Phase 1 session files (`PROGRESS.md`, `RESUME.md`, `QUICK_START.md`, `IMPLEMENTATION_CHECKLIST.md`, `PLAN.md`) live in [planning/old/root-trackers/](planning/old/root-trackers/) and are stale.
+**Start here: current goals:** [docs/GOALS-v1.0.md](docs/GOALS-v1.0.md) (2026-12-07: macro/micro kanban as the Folia replacement, cross-platform build later, smdm as the single task authority). Old requirements are archived in `docs/_archive-2026-12-07/`. Background planning: [planning/README.md](planning/README.md). Verified repo/test state: [planning/CURRENT_STATE.md](planning/CURRENT_STATE.md). Phase 1 session files (`PROGRESS.md`, `RESUME.md`, `QUICK_START.md`, `IMPLEMENTATION_CHECKLIST.md`, `PLAN.md`) live in [planning/old/root-trackers/](planning/old/root-trackers/) and are stale.
 
 ## Project Overview
 
@@ -58,7 +58,7 @@ A "vault" is a watched folder. The vault index (built by `build_vault_index` Rus
 
 ## Key Conventions
 
-- **No code without validated requirements.** Check `docs/requirements/active_task.md` and [planning/README.md](planning/README.md). Do not resume from archived Phase 1 trackers.
+- **No code without validated requirements.** Check [docs/GOALS-v1.0.md](docs/GOALS-v1.0.md) and the smdm ticket in `specs/`. `docs/requirements/active_task.md` was archived to `docs/_archive-2026-12-07/requirements/`. Do not resume from archived trackers.
 - **No TODO comments in source code.** Log deferred work in `docs/specs/[feature]/00_index.md`.
 - **Atomic saves**: All file writes use temp-file-swap pattern (Rust side).
 - **Asset protocol**: Images use Tauri's `asset://` protocol, never base64 embedding.
@@ -147,7 +147,7 @@ Feature work goes through `dm-software-machine` (built-in store and board). Conf
 
 This project also has a phased agent pipeline in `.claude/agents/`. **Do not skip phases.**
 
-1. **Requirements Analyst** — produces `docs/requirements/active_task.md`
+1. **Requirements Analyst** — older pipeline. Its output, `docs/requirements/active_task.md`, is archived in `docs/_archive-2026-12-07/requirements/`. New work is a smdm ticket in `specs/`
 2. **Software Architect** — produces `docs/specs/[feature]/00_index.md` + step files
 3. **Lead Developer** — implements via TDD following step files exactly
 4. **Code Reviewer** — final audit; all Critical/High issues must be resolved before merge
