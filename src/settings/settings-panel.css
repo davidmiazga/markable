@@ -467,6 +467,72 @@
 .settings-input-wide {
   flex: 1;
 }
+
+.settings-css-override-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.settings-css-intro {
+  margin-bottom: 10px;
+}
+.settings-css-override-row .settings-input {
+  width: 148px;
+  height: 32px;
+  box-sizing: border-box;
+}
+.settings-css-color {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 32px;
+  height: 32px;
+  box-sizing: border-box;
+  padding: 0;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: none;
+  cursor: pointer;
+  overflow: hidden;
+}
+.settings-css-color::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+.settings-css-color::-webkit-color-swatch {
+  border: none;
+  border-radius: 5px;
+}
+.settings-css-color::-moz-color-swatch {
+  border: none;
+}
+.settings-css-overrides {
+  margin-top: 14px;
+}
+.settings-css-overrides .settings-sub-label {
+  display: block;
+  margin-bottom: 10px;
+}
+.settings-recent-count {
+  margin-bottom: 8px;
+}
+.settings-textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 140px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  line-height: 1.45;
+  resize: vertical;
+  outline: none;
+}
+.settings-textarea:focus {
+  border-color: var(--link-color);
+}
 .settings-btn-inline {
   flex-shrink: 0;
 }

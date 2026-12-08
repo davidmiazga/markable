@@ -418,9 +418,104 @@ export interface EditorSettings {
   spellCheck?: boolean;
 }
 
+/** Editable rows in Settings → CSS Overrides, in list order. */
+export const CSS_OVERRIDE_FIELDS = [
+  { key: "text", label: "Text", token: "--text-primary" },
+  { key: "background", label: "Background", token: "--bg-primary" },
+  { key: "primary", label: "Primary", token: "--accent-color" },
+  { key: "secondary", label: "Secondary", token: "--text-secondary" },
+  { key: "links", label: "Links", token: "--link-color" },
+  { key: "hover", label: "Hover", token: "--text-hover" },
+] as const;
+
+export type CssOverrideField = (typeof CSS_OVERRIDE_FIELDS)[number]["key"];
+
+export type CssOverrideBasics = Record<CssOverrideField, string>;
+
+export function emptyCssOverrideBasics(): CssOverrideBasics {
+  return {
+    text: "",
+    background: "",
+    primary: "",
+    secondary: "",
+    links: "",
+    hover: "",
+  };
+}
+
 export interface ThemeSettings {
   active: string;
   fallback: string;
+  /**
+   * Values for the six CSS Overrides fields. Empty string keeps the theme.
+   * Optional so older settings.json files remain valid. Stored via the Rust
+   * raw-JSON pass-through — no Rust field needed.
+   */
+  cssOverrideBasics?: CssOverrideBasics;
+  /**
+   * Raw CSS typed in Specifics, injected after the six fields. Empty string
+   * means no extra rules. Optional so older settings.json files remain valid.
+   */
+  cssOverrides?: string;
+}
+
+/** DOM id for the user CSS-overrides <style> element. */
+export const CSS_OVERRIDES_STYLE_ID = "markable-css-overrides";
+
+/** Drop characters that would close the generated `:root` rule. */
+function safeOverrideColor(value: string): string {
+  return value.replace(/[{}<>;]|\/\*|\*\//g, "").trim().slice(0, 80);
+}
+
+/**
+ * Build the override sheet: a `:root` block from the six fields, then the
+ * specifics text so those rules win. Empty input returns "".
+ */
+export function cssOverrideSheet(
+  basics: CssOverrideBasics | undefined | null,
+  custom: string | undefined | null,
+): string {
+  const fields = { ...emptyCssOverrideBasics(), ...(basics ?? {}) };
+  const lines: string[] = [];
+  for (const field of CSS_OVERRIDE_FIELDS) {
+    const safe = safeOverrideColor(fields[field.key] ?? "");
+    if (!safe) continue;
+    lines.push(`  ${field.token}: ${safe};`);
+  }
+  const block = lines.length ? `:root {\n${lines.join("\n")}\n}\n` : "";
+  return `${block}${custom ?? ""}`.trim();
+}
+
+/**
+ * Inject or remove the user CSS overrides stylesheet.
+ *
+ * A non-empty sheet creates/updates `#markable-css-overrides` at the end of
+ * `<head>` so it wins over the active theme (including custom theme sheets).
+ * An empty sheet removes the element. Specifics CSS the browser cannot parse
+ * is left as typed — no error UI.
+ */
+export function applyCssOverrides(
+  basics: CssOverrideBasics | undefined | null,
+  custom: string | undefined | null,
+): void {
+  const value = cssOverrideSheet(basics, custom);
+  const existing = document.getElementById(CSS_OVERRIDES_STYLE_ID);
+
+  if (value === "") {
+    existing?.remove();
+    return;
+  }
+
+  let style = existing as HTMLStyleElement | null;
+  if (!style) {
+    style = document.createElement("style");
+    style.id = CSS_OVERRIDES_STYLE_ID;
+    document.head.appendChild(style);
+  } else {
+    // Re-append so the node sits after any theme stylesheet injected since.
+    document.head.appendChild(style);
+  }
+  style.textContent = value;
 }
 
 // --- Defaults ---
@@ -448,6 +543,8 @@ export const DEFAULT_SETTINGS: MarkableSettings = {
   theme: {
     active: "default-dark",
     fallback: "default-dark",
+    cssOverrideBasics: emptyCssOverrideBasics(),
+    cssOverrides: "",
   },
   recentFiles: [],
   /** FR-8.1: null means use default position (upper-right, below title bar). */

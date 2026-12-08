@@ -3,9 +3,14 @@ import {
   getCurrentSettings,
   updateSettings,
   applyEditorSettings,
+  applyCssOverrides,
   applyWindowSettings,
   clearRecentFiles,
+  CSS_OVERRIDE_FIELDS,
+  emptyCssOverrideBasics,
   DEFAULT_SETTINGS,
+  type CssOverrideBasics,
+  type CssOverrideField,
 } from "../lib/settings";
 import {
   resolveDataProtection,
@@ -126,6 +131,7 @@ export function createSettingsPanel(): void {
         <nav class="settings-nav" role="tablist" aria-label="Settings sections">
           <button type="button" class="settings-nav-btn" role="tab" data-section="window" aria-selected="true">Window &amp; Content</button>
           <button type="button" class="settings-nav-btn" role="tab" data-section="appearance" aria-selected="false">Appearance</button>
+          <button type="button" class="settings-nav-btn" role="tab" data-section="css-overrides" aria-selected="false">CSS Overrides</button>
           <button type="button" class="settings-nav-btn" role="tab" data-section="editor" aria-selected="false">Editor</button>
           <button type="button" class="settings-nav-btn" role="tab" data-section="data-protection" aria-selected="false">Data Protection</button>
           <button type="button" class="settings-nav-btn" role="tab" data-section="recent" aria-selected="false">Recent Files</button>
@@ -221,6 +227,29 @@ export function createSettingsPanel(): void {
           </div>
         </div>
 
+        <div class="settings-section" data-section="css-overrides">
+          <label class="settings-label">CSS Overrides</label>
+          <p class="settings-description settings-css-intro">These sit on top of the active theme. Leave a field empty to keep the theme.</p>
+          ${CSS_OVERRIDE_FIELDS.map((field) => `
+          <div class="settings-row settings-css-override-row">
+            <span class="settings-description">${field.label}</span>
+            <span class="settings-css-override-controls">
+              <input type="color" class="settings-css-color" id="settings-css-override-${field.key}-color" aria-label="${field.label} color" value="#000000" />
+              <input type="text" class="settings-input" id="settings-css-override-${field.key}" aria-label="${field.label}" spellcheck="false" placeholder="Theme default" />
+            </span>
+          </div>`).join("")}
+          <div class="settings-css-overrides">
+            <label class="settings-sub-label" for="settings-css-overrides">Custom CSS</label>
+            <textarea
+              class="settings-textarea"
+              id="settings-css-overrides"
+              rows="8"
+              spellcheck="false"
+              placeholder="Any other CSS. These rules win over the fields above."
+            ></textarea>
+          </div>
+        </div>
+
         <div class="settings-section" data-section="editor">
           <label class="settings-label">Editor</label>
 
@@ -276,7 +305,7 @@ export function createSettingsPanel(): void {
 
         <div class="settings-section" data-section="recent">
           <label class="settings-label">Recent Files</label>
-          <p class="settings-description" id="settings-recent-count"></p>
+          <p class="settings-description settings-recent-count" id="settings-recent-count"></p>
           <button class="btn btn-tertiary" id="settings-clear-recent">
             Clear Recent Files
           </button>
@@ -415,6 +444,31 @@ function wireEvents(): void {
   const themeSelect = panelElement.querySelector("#settings-theme-select") as HTMLSelectElement;
   themeSelect?.addEventListener("change", () => {
     if (themeCallbacks) themeCallbacks.setTheme(themeSelect.value);
+  });
+
+  // CSS Overrides — save and apply when a field is left or a color is picked.
+  // Empty fields keep the theme. Specifics CSS is kept as typed, with no error UI.
+  for (const field of CSS_OVERRIDE_FIELDS) {
+    const text = panelElement.querySelector(
+      `#settings-css-override-${field.key}`,
+    ) as HTMLInputElement | null;
+    const color = panelElement.querySelector(
+      `#settings-css-override-${field.key}-color`,
+    ) as HTMLInputElement | null;
+    text?.addEventListener("blur", () => {
+      syncCssOverrideColor(field.key);
+      void saveCssOverridesFromPanel();
+    });
+    color?.addEventListener("input", () => {
+      if (text && color.value) text.value = color.value;
+      void saveCssOverridesFromPanel();
+    });
+  }
+  const cssOverridesArea = panelElement.querySelector(
+    "#settings-css-overrides",
+  ) as HTMLTextAreaElement | null;
+  cssOverridesArea?.addEventListener("blur", () => {
+    void saveCssOverridesFromPanel();
   });
 
   // Maximize checkbox
@@ -634,6 +688,10 @@ function wireEvents(): void {
     ?.addEventListener("click", async () => {
       await updateSettings(() => structuredClone(DEFAULT_SETTINGS));
       applyEditorSettings(DEFAULT_SETTINGS.editor);
+      applyCssOverrides(
+        DEFAULT_SETTINGS.theme.cssOverrideBasics,
+        DEFAULT_SETTINGS.theme.cssOverrides ?? "",
+      );
       applyContentWidth("900px");
       syncPanelToSettings();
     });
@@ -647,6 +705,43 @@ function updateSizeControlsDisabled(maximized: boolean): void {
       (el as HTMLInputElement | HTMLSelectElement | HTMLButtonElement).disabled = maximized;
     });
   }
+}
+
+function readCssOverrideBasics(): CssOverrideBasics {
+  const basics = emptyCssOverrideBasics();
+  if (!panelElement) return basics;
+  for (const field of CSS_OVERRIDE_FIELDS) {
+    const text = panelElement.querySelector(
+      `#settings-css-override-${field.key}`,
+    ) as HTMLInputElement | null;
+    basics[field.key] = text?.value ?? "";
+  }
+  return basics;
+}
+
+function syncCssOverrideColor(key: CssOverrideField): void {
+  const text = document.querySelector(
+    `#settings-css-override-${key}`,
+  ) as HTMLInputElement | null;
+  const color = document.querySelector(
+    `#settings-css-override-${key}-color`,
+  ) as HTMLInputElement | null;
+  if (!color) return;
+  const value = (text?.value ?? "").trim();
+  color.value = /^#[0-9a-fA-F]{6}$/.test(value) ? value : "#000000";
+}
+
+async function saveCssOverridesFromPanel(): Promise<void> {
+  if (!panelElement) return;
+  const basics = readCssOverrideBasics();
+  const custom =
+    (panelElement.querySelector("#settings-css-overrides") as HTMLTextAreaElement | null)
+      ?.value ?? "";
+  await updateSettings((s) => ({
+    ...s,
+    theme: { ...s.theme, cssOverrideBasics: basics, cssOverrides: custom },
+  }));
+  applyCssOverrides(basics, custom);
 }
 
 function populateThemeSelect(): void {
@@ -667,8 +762,22 @@ function populateThemeSelect(): void {
 function syncPanelToSettings(): void {
   const settings = getCurrentSettings();
 
-  // Appearance — theme picker
+  // Appearance — theme picker. CSS Overrides is its own section.
   populateThemeSelect();
+  const basics = { ...emptyCssOverrideBasics(), ...(settings.theme.cssOverrideBasics ?? {}) };
+  for (const field of CSS_OVERRIDE_FIELDS) {
+    const text = document.querySelector(
+      `#settings-css-override-${field.key}`,
+    ) as HTMLInputElement | null;
+    if (text) text.value = basics[field.key] ?? "";
+    syncCssOverrideColor(field.key);
+  }
+  const cssOverridesArea = document.querySelector(
+    "#settings-css-overrides",
+  ) as HTMLTextAreaElement | null;
+  if (cssOverridesArea) {
+    cssOverridesArea.value = settings.theme.cssOverrides ?? "";
+  }
 
   // Maximize
   const maxCheck = document.querySelector("#settings-launch-maximized") as HTMLInputElement;

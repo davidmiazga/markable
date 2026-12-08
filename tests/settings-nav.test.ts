@@ -40,6 +40,7 @@ import {
 const NAV_LABELS = [
   "Window & Content",
   "Appearance",
+  "CSS Overrides",
   "Editor",
   "Data Protection",
   "Recent Files",
@@ -74,12 +75,13 @@ afterEach(() => {
 });
 
 describe("Settings section nav", () => {
-  it("lists the eight sections in sidebar order", () => {
+  it("lists the nine sections in sidebar order", () => {
     createSettingsPanel();
     expect(navButtons().map((btn) => btn.textContent)).toEqual(NAV_LABELS);
     expect(navButtons().map((btn) => btn.dataset.section)).toEqual([
       "window",
       "appearance",
+      "css-overrides",
       "editor",
       "data-protection",
       "recent",
@@ -99,7 +101,7 @@ describe("Settings section nav", () => {
   it("keeps every section in the pane after open", () => {
     createSettingsPanel();
     openSettingsPanel();
-    expect(sections()).toHaveLength(8);
+    expect(sections()).toHaveLength(9);
     expect(sections().every((section) => section.hidden === false)).toBe(true);
   });
 
