@@ -208,6 +208,10 @@ mod tests {
         );
         assert_eq!(filename_to_display_name("monokai.css"), "Monokai");
         assert_eq!(filename_to_display_name("nord-light.css"), "Nord Light");
+        assert_eq!(
+            filename_to_display_name("high-contrast.css"),
+            "High Contrast"
+        );
     }
 
     #[test]
