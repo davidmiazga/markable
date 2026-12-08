@@ -1,6 +1,6 @@
 ---
 kanban: board
-title: Project
+title: Markable
 show-title: yes
 show-tags: yes
 show-progress: yes

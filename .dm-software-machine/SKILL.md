@@ -30,7 +30,7 @@ After `init`:
 | `.dm-software-machine/profile.yaml` | Profile checks |
 | `just sm-*` | Recipes |
 | `.cursor/permissions.json` | Auto-review allowlist stamp |
-| `specs/` | The board. `board.md` plus one note per task. `status:` is the lane |
+| `specs/` | The board. `dmsm-workingTasks-board.md` plus one note per task. `status:` is the lane |
 | `.dm-software-machine/runs/` | Runtime (gitignored) |
 | `.dm-software-machine/project-tasks.json` | Runtime mirror of the notes (gitignored). Not the board |
 | `.dm-software-machine/export.json` | Optional JSON dump (gitignored). Not the board |
@@ -98,7 +98,7 @@ Always available (no Beads required):
 | `just sm-overrides-import -f board-overrides.json` | Apply board card edits + settings into the store |
 | `just sm-overrides-export` | Skeleton overrides JSON (includes worktrees/parallel) |
 
-`sm-board` opens `specs/` in the project tracker at `dm-software-machine/project tracker`, by that app's path, so a test Markable does not take the launch. It does not compile. Dropping a card, editing its fields, or adding a card updates the ticket. The board is the way to do that. `sm-*` commands stay as a backup. Replace that app when the project tracker itself changes. Each task is a markdown note. `specs/board.md` lists the lanes, and `status:` on the note is the lane. Dragging a card writes that line. `sm-accept` is still the only way to accept a task. A card dropped on Done stays unaccepted until then.
+`sm-board` opens `specs/` in the project tracker at `dm-software-machine/project tracker`, by that app's path, so a test Markable does not take the launch. It does not compile. Dropping a card, editing its fields, or adding a card updates the ticket. The board is the way to do that. `sm-*` commands stay as a backup. Replace that app when the project tracker itself changes. Each task is a markdown note. `specs/dmsm-workingTasks-board.md` lists the lanes, and `status:` on the note is the lane. Dragging a card writes that line. `sm-accept` is still the only way to accept a task. A card dropped on Done stays unaccepted until then.
 
 Worktrees and parallel stay in `.dm-software-machine/machine.yaml`.
 

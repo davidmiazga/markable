@@ -49,7 +49,7 @@ GITIGNORE_ENTRIES = [
     ".dm-software-machine/current-run",
     ".dm-software-machine/project-tasks.json",
     ".dm-software-machine/export.json",
-    ".dm-software-machine/board.html",
+    ".dm-software-machine/dmsm-workingTasks-board.html",
     ".dm-software-machine/board-overrides.json",
     ".dm-software-machine/worktrees/",
     ".dm-software-machine/install-manifest.json",
@@ -116,8 +116,10 @@ TICKET_STOPWORDS = frozenset(
 )
 WORD_RE = re.compile(r"[a-z0-9]+")
 
-# Lane titles the Markable kanban reads from specs/board.md. status: on each
-# card is one of these titles. Dragging a card rewrites that line.
+# Lane titles the Markable kanban reads from specs/dmsm-workingTasks-board.md.
+# status: on each card is one of these titles. Dragging a card rewrites that line.
+WORKING_BOARD_FILE = "dmsm-workingTasks-board.md"
+WORKING_BOARD_HTML = "dmsm-workingTasks-board.html"
 BOARD_LANES = (
     ("Ready", "#4c78e8"),
     ("Claimed", "#7a6bb5"),
@@ -269,7 +271,7 @@ def board_markdown(title: str = "Project") -> str:
 
 
 def ensure_board_file(store: "Store") -> Path:
-    path = board_dir(store) / "board.md"
+    path = board_dir(store) / WORKING_BOARD_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
     if not path.exists():
         path.write_text(board_markdown())
@@ -364,7 +366,7 @@ def compose_note(fields: dict[str, str], body: str) -> str:
 
 def write_task_note(store: "Store", task: dict) -> None:
     path = task_spec_path(store, task)
-    if path.name == "board.md" or not path.is_file():
+    if path.name == WORKING_BOARD_FILE or not path.is_file():
         return
     existing, body = split_note(path.read_text(encoding="utf-8"))
     path.write_text(compose_note(card_frontmatter(task, existing), body), encoding="utf-8")
@@ -421,7 +423,7 @@ def drop_missing_notes(store: "Store", state: dict) -> list[str]:
     root = folder.resolve()
     for task_id, task in list(tasks.items()):
         path = task_spec_path(store, task)
-        if path.name == "board.md":
+        if path.name == WORKING_BOARD_FILE:
             continue
         try:
             path.resolve().relative_to(root)
@@ -4599,7 +4601,7 @@ def adopt_board_cards(store: Store) -> list[str]:
         return []
     messages: list[str] = []
     for path in sorted(folder.glob("*.md")):
-        if path.name == "board.md" or path.stem.startswith("t-"):
+        if path.name == WORKING_BOARD_FILE or path.stem.startswith("t-"):
             continue
         try:
             meta, _body = split_note(path.read_text(encoding="utf-8"))
@@ -5260,7 +5262,7 @@ def serve_board(store: Store, board_path: Path, port: int) -> int:
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
             path = parsed.path
-            if path in ("/", "/board.html"):
+            if path in ("/", f"/{WORKING_BOARD_HTML}"):
                 data = board_path.read_bytes()
                 self._bytes(200, "text/html; charset=utf-8", data)
                 return

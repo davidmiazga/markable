@@ -89,7 +89,7 @@ Durable task records live in `.dm-software-machine/project-tasks.json` (gitignor
 `prime` (just `sm-prime`) prints an agent resume dump: layout, in-flight, ready, queued, briefing, stuck, unmet dependency edges, and next-step commands. Use after compaction or handoff to a new agent.
 
 `board` (just `sm-board`) runs export, then embeds it into
-`dm-software-machine/board/project-board.html` → `.dm-software-machine/board.html`.
+`dm-software-machine/board/dmsm-origTemplate-board.html` → `.dm-software-machine/dmsm-workingTasks-board.html`.
 
 The board may edit cards locally and download `board-overrides.json`. `overrides-import` merges those patches into the durable store (and current run), including `labels` and append-only `note`/`add_note`. Top-level `settings` (`worktrees`, `parallel`) updates `.dm-software-machine/machine.yaml` with comments preserved. Board `done`/`accepted` is ignored — acceptance stays with `sm-accept`. Gate evidence from the board is recorded as a reason note only. `overrides-export` writes the current PM/detail skeleton plus settings. Last import is audited at `.dm-software-machine/board-overrides.json` (gitignored).
 

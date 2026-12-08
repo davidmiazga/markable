@@ -7,7 +7,7 @@ Task tracking is **smdm / dm-software-machine**, the single task authority (buil
 
 ```bash
 just sm-prime          # Resume: queue, deps, next step
-just sm-board          # Refresh .dm-software-machine/board.html
+just sm-board          # Open the ticket notes in Markable-Project
 just sm-ticket "…"     # New work is a briefing ticket (require_brief is on)
 ```
 

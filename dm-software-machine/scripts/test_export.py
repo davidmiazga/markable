@@ -247,11 +247,11 @@ def main() -> None:
         gitignore = (tmp / ".gitignore").read_text()
         assert ".dm-software-machine/project-tasks.json" in gitignore
         assert ".dm-software-machine/export.json" in gitignore
-        assert ".dm-software-machine/board.html" in gitignore
+        assert ".dm-software-machine/dmsm-workingTasks-board.html" in gitignore
         board = run(["board"], tmp)
         assert board.returncode == 0, board.stderr + board.stdout
         assert str(tmp / "specs") in board.stdout
-        board_note = (tmp / "specs" / "board.md").read_text()
+        board_note = (tmp / "specs" / "dmsm-workingTasks-board.md").read_text()
         for lane in ("Ready", "Claimed", "Running", "Review", "Blocked", "Failed", "Done"):
             assert lane in board_note
         assert "kanban: board" in board_note
@@ -327,7 +327,7 @@ def main() -> None:
         assert "owner" in row
         assert (row.get("kind") or "task") in ("task", "subtask", "subcard")
         assert "writes" in row
-    shell = (ROOT / "dm-software-machine" / "board" / "project-board.html").read_text()
+    shell = (ROOT / "dm-software-machine" / "board" / "dmsm-origTemplate-board.html").read_text()
     assert 'id="pb-new-ticket"' not in shell
     store_text = (ROOT / ".dm-software-machine" / "project-tasks.json").read_text()
     for row in payload["tasks"]:

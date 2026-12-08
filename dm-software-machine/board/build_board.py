@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Embed an smdm export.json into board/project-board.html."""
+"""Embed an smdm export.json into board/dmsm-origTemplate-board.html."""
 from __future__ import annotations
 
 import argparse
@@ -9,7 +9,7 @@ import re
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
-TEMPLATE = HERE / "project-board.html"
+TEMPLATE = HERE / "dmsm-origTemplate-board.html"
 
 STATUS_TO_BOARD = {
     "queued": "ready",

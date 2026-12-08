@@ -13,7 +13,7 @@ Version 1.0 · 2026-12-07 · PM · Job 26DM-003-markdownAppRewrite (markable)
 - Each macro card has an **“Open micro board”** button. On the first click, it creates the micro board from a template.
 - **Scripts** keep both boards in step whenever either changes. Ticket status is owned by the micro board. The job lane is owned by David / PM. Ticket counts on the macro card are derived.
 - Dragging a ticket to Done on a micro board accepts it.
-- The 003 micro board is `specs/` in this repo: `board.md` plus one note per ticket.
+- The 003 micro board is `specs/` in this repo: `dmsm-workingTasks-board.md` plus one note per ticket.
 
 Spec: `/Users/dave/Documents/web-local-dev/26DM-020-SoftwareMachine/in/macro-micro-board-spec-v1.0.md`
 

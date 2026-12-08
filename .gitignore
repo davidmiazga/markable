@@ -56,7 +56,7 @@ __pycache__/
 .dm-software-machine/current-run
 .dm-software-machine/project-tasks.json
 .dm-software-machine/export.json
-.dm-software-machine/board.html
+.dm-software-machine/dmsm-workingTasks-board.html
 .dm-software-machine/board-overrides.json
 .dm-software-machine/worktrees/
 **/node_modules/
