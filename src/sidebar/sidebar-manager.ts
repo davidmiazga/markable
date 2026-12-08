@@ -347,15 +347,26 @@ export function register(pluginId: string, descriptor: SidebarPanelDescriptor): 
   _restoreIconizedFromSettings(descriptor.id, effectiveSide);
 
   _syncLockedDOMState(isPanelPositionsLocked());
-  runtime.isOpen = true;
 
-  // Persist the updated sidebar state for this side.
+  // Do not force the dock open on register. restoreFromSettings() owns open/
+  // closed after all plugins load. Forcing open:true here overwrote a saved
+  // "closed" layout (board-first Markable-Project) before restore could run.
+  const persistedOpen = settings.sidebar?.[effectiveSide]?.open === true;
+  runtime.isOpen = persistedOpen;
+  if (runtime.el) {
+    runtime.el.style.display = persistedOpen ? "" : "none";
+  }
+
+  // Persist panel membership only; keep the user's open/closed choice.
   updateSettings((s) => ({
     ...s,
     sidebar: _buildSidebarSettings(s.sidebar, effectiveSide, {
       ...(s.sidebar?.[effectiveSide] ?? _defaultSlotForSide(effectiveSide)),
-      open: true,
-      activeTabId: _getActiveTabId(effectiveSide),
+      open: s.sidebar?.[effectiveSide]?.open ?? false,
+      activeTabId:
+        _getActiveTabId(effectiveSide) ??
+        s.sidebar?.[effectiveSide]?.activeTabId ??
+        null,
       panels: _buildPanelsRecord(effectiveSide),
     }),
   }));
@@ -608,7 +619,8 @@ export function restoreFromSettings(): void {
     }
 
     const slotSettings = getCurrentSettings().sidebar?.[side];
-    const shouldOpen = slotSettings?.open ?? true;
+    // Default closed so board-first / empty layouts stay clean until the user opens a side.
+    const shouldOpen = slotSettings?.open ?? false;
 
     runtime.isOpen = shouldOpen;
     if (!runtime.el) continue;

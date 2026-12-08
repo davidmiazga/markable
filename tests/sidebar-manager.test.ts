@@ -1649,14 +1649,32 @@ describe("SidebarManager — Lock Panel Positions & Workspace Panel-Locations (t
     register("plugin-c", makeDescriptor("panel-3", "right"));
 
     // Arrange custom layout: move panel-3 to top dock, set custom dimensions.
+    // Register no longer forces docks open — open the ones this preset needs.
     movePanelToSide("panel-3", "top");
     const leftEl = document.getElementById("sidebar-left") as HTMLElement;
     const rightEl = document.getElementById("sidebar-right") as HTMLElement;
     const topEl = document.getElementById("sidebar-top") as HTMLElement;
     const bottomEl = document.getElementById("sidebar-bottom") as HTMLElement;
+    leftEl.style.display = "";
+    rightEl.style.display = "";
+    topEl.style.display = "";
+    bottomEl.style.display = "none";
     leftEl.style.width = "280px";
     rightEl.style.width = "310px";
     topEl.style.height = "180px";
+    mockGetCurrentSettings.mockReturnValue({
+      sidebar: {
+        left: { open: true, activeTabId: "panel-1", width: 280, panels: {} },
+        right: { open: true, activeTabId: "panel-2", width: 310, panels: {} },
+        top: { open: true, activeTabId: "panel-3", width: 220, height: 180, panels: {} },
+        bottom: { open: false, activeTabId: null, width: 220, height: 200, panels: {} },
+        panelSides: {
+          "panel-1": "left",
+          "panel-2": "right",
+          "panel-3": "top",
+        },
+      },
+    });
 
     const saved = savePanelLocationPreset("Writing Focus");
     expect(saved).not.toBeNull();

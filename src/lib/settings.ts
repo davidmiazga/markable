@@ -180,7 +180,9 @@ export interface SidebarSettings {
  * Default state for one sidebar slot. Used when the settings file predates
  * the sidebar field (EC-10 migration case) and as the factory default.
  *
- * Both sidebars default to closed on first run (FR-6, EC-10).
+ * Sidebars default to closed on first run (FR-6, EC-10). Markable-Project
+ * keeps that as the product default for every user (board-first kanban view);
+ * other flavors may open a side later (e.g. PKM file-browser-first).
  */
 export const DEFAULT_SIDEBAR_SLOT: SidebarSlotState = {
   open: false,

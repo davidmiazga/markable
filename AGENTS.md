@@ -3,7 +3,7 @@
 > **Start with [docs/GOALS-v1.0.md](docs/GOALS-v1.0.md).** It holds the current goals (2026-12-07): (1) the markable kanban as the Folia replacement, with macro and micro boards, (2) a full Mac/Linux/Windows build later, (3) smdm as the single task authority.
 > Old requirements and plans are archived in `docs/_archive-2026-12-07/` and `planning/old/`. They are not current work. Beads was removed from this repo on 2026-11-19.
 
-Task tracking is **smdm / dm-software-machine**, the single task authority (built-in project store; `specs/` is the board, opened in Markable-Project). New work is a smdm ticket, not a loose md file.
+Task tracking is **smdm / dm-software-machine**, the single task authority (built-in project store; the board folder of markdown notes is opened in Markable-Project). New work is a smdm ticket, not a loose md file. Markable-Project is board-first: sidebars start closed for every user.
 
 ```bash
 just sm-prime          # Resume: queue, deps, next step

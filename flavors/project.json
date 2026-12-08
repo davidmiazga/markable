@@ -4,5 +4,6 @@
   "productName": "Markable-Project",
   "identifier": "com.markable.project",
   "iconDir": "icons/project",
-  "enabledPacks": ["base", "project"]
+  "enabledPacks": ["base", "project"],
+  "notes": "Board-first CX: sidebars default closed for every user so the kanban is the first view. Opening a sidebar is optional and persisted."
 }

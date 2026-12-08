@@ -47,6 +47,46 @@ function readyQueue(): ReadyTask[] {
   return host.__MARKABLE_WHEN_TABS_READY__;
 }
 
+function openAsMarkdown(path: string): void {
+  if (path.trim() === "") return;
+  const host = window as unknown as {
+    __MARKABLE_TAB_MANAGER__?: {
+      openFileInTab?: (filePath: string) => unknown;
+      exitLayoutView?: () => void;
+    };
+    __MARKABLE_ENSURE_CODE_VIEW__?: () => void;
+  };
+  const tabs = host.__MARKABLE_TAB_MANAGER__;
+  if (typeof tabs?.openFileInTab !== "function") return;
+  void tabs.openFileInTab(path);
+  tabs.exitLayoutView?.();
+  host.__MARKABLE_ENSURE_CODE_VIEW__?.();
+}
+
+function editMarkdownIcon(): SVGSVGElement {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute(
+    "d",
+    "M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34a.996.996 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z",
+  );
+  path.setAttribute("fill", "currentColor");
+  svg.appendChild(path);
+  return svg;
+}
+
+function editAsMarkdownButton(path: string): HTMLButtonElement {
+  const node = button("", "Edit as markdown", false, () => {
+    openAsMarkdown(path);
+  });
+  node.className = "kb-edit-md";
+  node.setAttribute("aria-label", "Edit as markdown");
+  node.appendChild(editMarkdownIcon());
+  return node;
+}
+
 let _pendingOpen: ReadyTask | null = null;
 
 function scheduleAfterTabs(task: ReadyTask): void {
@@ -241,6 +281,80 @@ function injectCSS(): void {
       font-family: var(--ui-font, system-ui, sans-serif);
       font-size: 13px;
       color: var(--text-primary, inherit);
+    }
+    .kb-board-heading-row {
+      display: flex;
+      align-items: baseline;
+      gap: 12px;
+      flex-shrink: 0;
+      min-width: 0;
+    }
+    .kb-board-heading {
+      margin: 0;
+      flex: 1 1 auto;
+      min-width: 0;
+      font-size: var(--heading-h1-size, 2em);
+      font-weight: var(--heading-h1-weight, 200);
+      line-height: 1.2;
+      letter-spacing: -0.02em;
+      color: var(--heading-color, var(--text-primary, inherit));
+    }
+    .kb-board-heading-row .kb-edit-md {
+      align-self: center;
+    }
+    .kb-panel-head {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .kb-panel-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-height: 28px;
+    }
+    .kb-panel-top .kb-hide {
+      margin: 0;
+    }
+    .kb-panel-actions {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      flex: 0 0 auto;
+      height: 28px;
+      margin-left: auto;
+    }
+    .kb-edit-md,
+    .kb-panel-actions .kb-trash,
+    .kb-panel-actions .kb-panel-close {
+      flex: 0 0 auto;
+      width: 28px;
+      height: 28px;
+      margin: 0;
+      padding: 0;
+      border: none;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--text-secondary, #9a9a9a);
+      cursor: pointer;
+    }
+    .kb-edit-md:hover,
+    .kb-panel-actions .kb-trash:hover,
+    .kb-panel-actions .kb-panel-close:hover {
+      background: var(--bg-hover, rgba(255, 255, 255, 0.06));
+      color: var(--text-primary, inherit);
+    }
+    .kb-edit-md svg,
+    .kb-panel-actions .kb-trash svg {
+      width: 16px;
+      height: 16px;
+      display: block;
+      margin: 6px auto;
+    }
+    .kb-panel-actions .kb-panel-close {
+      font-size: 18px;
+      line-height: 28px;
     }
     .kb-toolbar {
       display: flex;
@@ -770,19 +884,12 @@ function injectCSS(): void {
       padding: 12px 14px 18px;
       box-sizing: border-box;
     }
-    .kb-panel-head { display: flex; align-items: flex-start; gap: 8px; }
-    .kb-panel-title { flex: 1; margin: 0; font-size: 16px; line-height: 1.35; font-weight: 650; }
-    .kb-panel-close {
-      width: 28px;
-      height: 28px;
-      padding: 0;
-      border: none;
-      border-radius: 6px;
-      background: transparent;
-      color: var(--text-secondary, #aaa);
-      font-size: 18px;
-      line-height: 1;
-      cursor: pointer;
+    .kb-panel-title {
+      margin: 0;
+      width: 100%;
+      font-size: 16px;
+      line-height: 1.35;
+      font-weight: var(--heading-h2-weight, 200);
     }
     .kb-field { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
     .kb-field-label {
@@ -1043,6 +1150,14 @@ function paint(): void {
     return;
   }
   const board = _boards.find((item) => item.path === _boardPath) ?? _boards[0];
+  if (board.showTitle) {
+    const headingRow = el("div", "kb-board-heading-row");
+    headingRow.append(
+      el("h1", "kb-board-heading", boardTabTitle()),
+      editAsMarkdownButton(board.path),
+    );
+    root.appendChild(headingRow);
+  }
   renderToolbar(root);
   const stage = el("div", "kb-stage");
   root.appendChild(stage);
@@ -1073,6 +1188,15 @@ function revealBoard(host: HTMLElement): void {
   host.style.overflow = "hidden";
 }
 
+function boardTabTitle(): string {
+  const board = _boards.find((item) => item.path === _boardPath) ?? _boards[0];
+  const fromBoard = board?.title.trim() ?? "";
+  if (fromBoard !== "" && fromBoard.toLowerCase() !== "project") return fromBoard;
+  const folder = basename(_folder).trim();
+  if (folder !== "" && folder.toLowerCase() !== "specs") return folder;
+  return board?.title.trim() || DEFAULT_PROJECT_NAME;
+}
+
 function present(): void {
   if (!ioCurrent()) return;
   const api = _api;
@@ -1082,14 +1206,15 @@ function present(): void {
     revealBoard(host);
     paint();
   };
+  const tabTitle = boardTabTitle();
   const open = (window as unknown as {
     __MARKABLE_OPEN_CUSTOM_TAB__?: (title: string, renderFn: (container: HTMLElement) => void) => void;
   }).__MARKABLE_OPEN_CUSTOM_TAB__;
   if (open) {
-    open("Project", paintHost);
+    open(tabTitle, paintHost);
     return;
   }
-  api.openCustomRenderTab("Project", paintHost);
+  api.openCustomRenderTab(tabTitle, paintHost);
 }
 
 async function refresh(): Promise<void> {
@@ -1155,6 +1280,10 @@ function renderToolbar(root: HTMLElement): void {
       else _filters.add(filter.id);
       paint();
     }));
+  }
+  const board = _boards.find((item) => item.path === _boardPath) ?? _boards[0];
+  if (board && !board.showTitle) {
+    bar.appendChild(editAsMarkdownButton(board.path));
   }
   const reload = button("", "Reload notes from disk", false, () => {
     void refresh();
@@ -1834,15 +1963,7 @@ function renderPanel(board: BoardNote, card: CardNote, children: CardNote[]): HT
   const panel = el("aside", "kb-panel");
   panel.setAttribute("aria-label", card.title);
   const head = el("div", "kb-panel-head");
-  const title = el("h2", "kb-panel-title", card.title);
-  const close = button("×", "Close card", false, () => {
-    _openPath = "";
-    paint();
-  });
-  close.className = "kb-panel-close";
-  head.append(title, trashButton(card), close);
-  panel.appendChild(head);
-
+  const top = el("div", "kb-panel-top");
   const hide = el("label", "kb-hide");
   const hideBox = document.createElement("input");
   hideBox.type = "checkbox";
@@ -1855,7 +1976,16 @@ function renderPanel(board: BoardNote, card: CardNote, children: CardNote[]): HT
       : withoutScalar(content, "hidden"));
   });
   hide.append(hideBox, document.createTextNode("Hidden"));
-  panel.appendChild(hide);
+  const actions = el("div", "kb-panel-actions");
+  const close = button("×", "Close card", false, () => {
+    _openPath = "";
+    paint();
+  });
+  close.className = "kb-panel-close";
+  actions.append(editAsMarkdownButton(card.path), trashButton(card), close);
+  top.append(hide, actions);
+  head.append(top, el("h2", "kb-panel-title", card.title));
+  panel.appendChild(head);
 
   const file = el("div", "kb-field");
   const fileInput = document.createElement("input");

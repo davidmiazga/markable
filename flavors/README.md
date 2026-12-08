@@ -8,7 +8,7 @@ A flavor is a first-run CX: name plus packs (and an optional plugin-list overrid
 | [markable.json](markable.json) | Minimal editor — `com.markable.editor`, `enabledPacks: ["base"]` |
 | [remarkable.json](remarkable.json) | Re-markable — `com.markable.app`, `base` + `pkm` |
 | [pkm.json](pkm.json) | Markable PKM — `com.markable.pkm`, `base` + `pkm` |
-| [project.json](project.json) | Markable-Project — `com.markable.project`, `base` + `project` |
+| [project.json](project.json) | Markable-Project — `com.markable.project`, `base` + `project`. **Board-first:** sidebars start closed for every user (kanban is the first view). |
 | [diary.json](diary.json) | Markable-Diary — `com.markable.diary`, `base` + `diary` |
 | [quicknote.json](quicknote.json) | Markable-QuickNote — `com.markable.quicknote`, `base` + `quicknote` |
 | [book.json](book.json) | Markable Book — `com.markable.book`, `base` + `book` |
