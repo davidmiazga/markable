@@ -6,7 +6,7 @@ assignee: dave
 writes: "src/plugins/kanban/, tests/plugins/kanban/, dm-software-machine/"
 claimed-by: dave
 claim-lease: "2026-11-26T05:36:29+00:00"
-order: 5
+order: 6
 unread: no
 ---
 
