@@ -3233,7 +3233,9 @@ def cmd_gate(args: argparse.Namespace) -> int:
         }
         if passed:
             task["gate_digest"] = gate_digest
-            task["status"] = "gated"
+            # A card already sitting on Done stays there while the gate refreshes.
+            if not getattr(args, "preserve_status", False):
+                task["status"] = "gated"
             task["phase"] = f"gate:{args.kind}"
             task["repair_count"] = task.get("repair_count", 0)
             task["reason"] = ""
@@ -4536,6 +4538,26 @@ def apply_note_fields(task: dict, meta: dict[str, str]) -> bool:
     return changed
 
 
+def stale_gate_message(message: str) -> bool:
+    """Done was asked after the files changed, so the last green gate is old."""
+    return "working tree changed since the last green gate" in message
+
+
+def accept_with_fresh_gate(store: Store, task_id: str) -> int:
+    """Re-run the fast gate on the current files, then accept. The card stays Done."""
+    gate_rc = cmd_gate(
+        argparse.Namespace(
+            task=task_id,
+            kind="fast",
+            fail_fast=False,
+            preserve_status=True,
+        )
+    )
+    if gate_rc != 0:
+        raise SystemExit(f"accept refused: the fast gate failed for {task_id}")
+    return cmd_accept(argparse.Namespace(task=task_id))
+
+
 def run_board_action(store: Store, task_id: str, action: str) -> int:
     """Do what the card asks. The ticket, not the typed command, is the result."""
     agent = os.environ.get("USER") or "board"
@@ -5113,9 +5135,18 @@ def sync_board(store: Store) -> list[str]:
                 rc = run_board_action(store, task_id, action)
             except SystemExit as exc:
                 message = str(exc).strip() or f"{task_id} could not move"
-                remember_board_failure(store, task_id, meta, message)
-                messages.append(message)
-                continue
+                if action == "accept" and stale_gate_message(message):
+                    try:
+                        rc = accept_with_fresh_gate(store, task_id)
+                    except SystemExit as again:
+                        message = str(again).strip() or message
+                        remember_board_failure(store, task_id, meta, message)
+                        messages.append(message)
+                        continue
+                else:
+                    remember_board_failure(store, task_id, meta, message)
+                    messages.append(message)
+                    continue
             if rc:
                 messages.append(f"{action} {task_id} failed")
                 continue

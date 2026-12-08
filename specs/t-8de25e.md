@@ -6,7 +6,7 @@ assignee: dave
 writes: "src/plugins/kanban/, tests/plugins/kanban/board-view.test.ts"
 claimed-by: dave
 claim-lease: "2026-11-26T05:45:51+00:00"
-order: 3
+order: 4
 unread: no
 ---
 

@@ -266,6 +266,11 @@ def test_writes_overlap_files_and_directories() -> None:
     assert dmsm.board_lane_action("Review", {"status": "active"}) == "finish"
     assert dmsm.board_lane_action("Done", {"status": "reviewed"}) == "accept"
     assert dmsm.board_lane_action("Done", {"status": "accepted"}) is None
+    assert dmsm.stale_gate_message(
+        "accept refused: working tree changed since the last green gate\n"
+        "Re-run: just sm-finish t-1"
+    )
+    assert not dmsm.stale_gate_message("accept refused: review is not approved")
     print("writes overlap ok")
 
 
