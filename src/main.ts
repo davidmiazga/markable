@@ -74,6 +74,7 @@ import {
   loadSettings,
   applyWindowSettings,
   applyEditorSettings,
+  applyCssOverrides,
   updateSettingsInMemory,
   updateSettings,
   getCurrentSettings,
@@ -267,6 +268,13 @@ function themeMenuSlug(themeName: string): string {
   return themeName.startsWith("custom:") ? themeName.slice("custom:".length) : themeName;
 }
 
+function reapplyCssOverrides(): void {
+  // Always re-apply after a theme swap so the override sheet sits after the
+  // active theme (bundled data-theme, System, High Contrast, or custom CSS).
+  const theme = getCurrentSettings().theme;
+  applyCssOverrides(theme.cssOverrideBasics, theme.cssOverrides);
+}
+
 async function setTheme(themeName: string, persist = true): Promise<void> {
   let success: boolean;
 
@@ -281,9 +289,11 @@ async function setTheme(themeName: string, persist = true): Promise<void> {
     if (persist) {
       await updateSettings((s) => ({
         ...s,
-        theme: { active: themeName, fallback: themeName },
+        // Spread existing theme so cssOverrides and other fields survive.
+        theme: { ...s.theme, active: themeName, fallback: themeName },
       }));
     }
+    reapplyCssOverrides();
     console.log(`Theme applied: ${themeName}`);
     void updateThemeMenu(customThemes, themeMenuSlug(themeName));
     return;
@@ -302,6 +312,7 @@ async function setTheme(themeName: string, persist = true): Promise<void> {
           theme: { ...s.theme, active: fallbackName },
         }));
       }
+      reapplyCssOverrides();
       console.log(`Fallback theme applied: ${fallbackName}`);
       void updateThemeMenu(customThemes, themeMenuSlug(fallbackName));
       return;
@@ -314,9 +325,10 @@ async function setTheme(themeName: string, persist = true): Promise<void> {
   if (persist) {
     await updateSettings((s) => ({
       ...s,
-      theme: { active: BUNDLED_DEFAULT, fallback: BUNDLED_DEFAULT },
+      theme: { ...s.theme, active: BUNDLED_DEFAULT, fallback: BUNDLED_DEFAULT },
     }));
   }
+  reapplyCssOverrides();
   void updateThemeMenu(customThemes, themeMenuSlug(BUNDLED_DEFAULT));
 }
 
@@ -1972,6 +1984,7 @@ async function initApp() {
   window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
     if (getCurrentSettings().theme.active === "system") {
       applyBundledTheme("system");
+      reapplyCssOverrides();
     }
   });
 
