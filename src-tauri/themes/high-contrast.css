@@ -1,0 +1,26 @@
+/* @theme-base: dark */
+/* High Contrast — Markable theme
+   Black canvas, white text/borders, and a medium blue for links and buttons. */
+:root {
+  --bg-primary:         #000000;
+  --bg-titlebar:        #000000;
+  --text-primary:       #ffffff;
+  --text-secondary:     #ffffff;
+  --text-titlebar:      rgba(255, 255, 255, 0.22);
+  --border-color:       #ffffff;
+  --cursor-color:       #ffffff;
+  --selection-bg:       rgba(53, 114, 210, 0.45);
+  --code-bg:            #000000;
+  --code-text:          #ffffff;
+  --link-color:         #3573d2;
+  --btn-primary-text:   #ffffff;
+  --heading-color:      #ffffff;
+  --blockquote-color:   #ffffff;
+  --blockquote-border:  #ffffff;
+  --hr-color:           #ffffff;
+  --accent-color:       #3573d2;
+  --search-panel-bg:    #000000;
+  --search-panel-border:#ffffff;
+  --search-match-bg:    rgba(53, 114, 210, 0.35);
+  --search-match-selected-bg: rgba(53, 114, 210, 0.6);
+}
