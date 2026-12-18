@@ -31,19 +31,6 @@ import { PANEL_ICONS } from "./panel-icons";
 
 export type { DockSide, SidebarPanelLocationPreset };
 
-// ── Inline SVG icons ──────────────────────────────────────────────────────────
-
-/** 4-way dock selector icon rendered inside `.sidebar-move-btn`. */
-const DOCK_POSITION_SVG =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" ' +
-  'stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-  '<rect x="2" y="2" width="12" height="12" rx="2"/>' +
-  '<line x1="5.5" y1="2" x2="5.5" y2="14"/>' +
-  '<line x1="10.5" y1="2" x2="10.5" y2="14"/>' +
-  '<line x1="5.5" y1="5.5" x2="10.5" y2="5.5"/>' +
-  '<line x1="5.5" y1="10.5" x2="10.5" y2="10.5"/>' +
-  '</svg>';
-
 const ALL_DOCK_SIDES: DockSide[] = ["left", "right", "top", "bottom"];
 
 const DEFAULT_DOCK_HEIGHT = 200;
@@ -116,9 +103,9 @@ export interface SidebarPanelDescriptor {
   icon?: string;
 
   /**
-   * Optional action buttons rendered in the accordion header, after the title
-   * and before the move/toggle buttons. Each button shows its icon as text and
-   * its title as a tooltip.
+   * Optional action buttons. A lone icon, or a `⋯` / gear, sits on the right of
+   * the title. Any other icons sit in the row under the name and appear when
+   * the pointer is on the header.
    */
   headerActions?: Array<{ id?: string; icon: string; iconHTML?: string; title: string; onClick: () => void }>;
 }
@@ -676,11 +663,6 @@ function _syncLockedDOMState(locked: boolean): void {
   for (const side of ALL_DOCK_SIDES) {
     slotRuntime[side].el?.classList.toggle("is-panels-locked", locked);
   }
-  document.querySelectorAll<HTMLButtonElement>(".sidebar-move-btn").forEach((btn) => {
-    btn.disabled = locked;
-    btn.classList.toggle("is-disabled", locked);
-    btn.setAttribute("aria-disabled", String(locked));
-  });
 }
 
 function _captureCurrentSlotState(side: DockSide): SidebarSlotState {
@@ -1113,6 +1095,52 @@ function _createSlotElement(side: DockSide): void {
   runtime.resizeHandleEl = handle;
 }
 
+type HeaderAction = NonNullable<SidebarPanelDescriptor["headerActions"]>[number];
+
+/** `⋯` and a gear or settings action may sit on the right of the title. */
+function _isCornerHeaderAction(action: HeaderAction): boolean {
+  const icon = action.icon.replace(/[\uFE0E\uFE0F]/g, "").trim();
+  if (icon === "..." || icon === "…" || icon === "⋯" || icon === "⋮") return true;
+  if (icon.includes("\u2699")) return true;
+  return /settings/i.test(action.title);
+}
+
+/**
+ * One icon always uses the open space on the right of the title.
+ * Among several icons, a `⋯` or gear uses that space and the rest stay below.
+ * Several icons with neither of those leave the right side empty.
+ */
+function _splitHeaderActions(actions: HeaderAction[]): {
+  corner: HeaderAction | null;
+  below: HeaderAction[];
+} {
+  if (actions.length === 1) return { corner: actions[0], below: [] };
+  const cornerIndex = actions.findIndex(_isCornerHeaderAction);
+  if (cornerIndex === -1) return { corner: null, below: actions };
+  return {
+    corner: actions[cornerIndex],
+    below: actions.filter((_, index) => index !== cornerIndex),
+  };
+}
+
+function _makeHeaderActionButton(action: HeaderAction, className: string): HTMLButtonElement {
+  const actionBtn = document.createElement("button");
+  actionBtn.className = className;
+  if (action.id) actionBtn.id = action.id;
+  if (action.iconHTML) {
+    actionBtn.innerHTML = action.iconHTML;
+  } else {
+    actionBtn.textContent = action.icon;
+  }
+  actionBtn.title = action.title;
+  actionBtn.setAttribute("aria-label", action.title);
+  actionBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    action.onClick();
+  });
+  return actionBtn;
+}
+
 function _buildPanelWrapper(
   descriptor: SidebarPanelDescriptor,
   side: DockSide
@@ -1129,60 +1157,38 @@ function _buildPanelWrapper(
   const dragHandleEl = document.createElement("span");
   dragHandleEl.className = "sidebar-panel-drag-handle";
 
-  const iconSvg = PANEL_ICONS[descriptor.id];
-  if (iconSvg) {
-    const iconEl = document.createElement("span");
-    iconEl.className = "sidebar-panel-icon";
-    iconEl.setAttribute("aria-hidden", "true");
-    iconEl.innerHTML = iconSvg;
-    dragHandleEl.appendChild(iconEl);
-  }
-
   const titleEl = document.createElement("span");
   titleEl.className = "sidebar-panel-title";
   titleEl.textContent = descriptor.title;
   dragHandleEl.appendChild(titleEl);
-
-  // 4-way dock position button: inline SVG icon that opens the 4-way dock menu.
-  const moveBtn = document.createElement("button");
-  moveBtn.className = "sidebar-move-btn";
-  moveBtn.setAttribute("aria-label", "Dock panel position");
-  moveBtn.setAttribute("aria-haspopup", "menu");
-  moveBtn.innerHTML = DOCK_POSITION_SVG;
-  moveBtn.addEventListener("click", (e) => {
-    e.stopPropagation();
-    _toggleDockMenu(descriptor.id, moveBtn);
-  });
 
   const toggleBtn = document.createElement("button");
   toggleBtn.className = "sidebar-accordion-toggle";
   toggleBtn.setAttribute("aria-label", "Toggle panel");
   toggleBtn.setAttribute("aria-expanded", "true");
 
-  headerEl.appendChild(dragHandleEl);
+  const titleRowEl = document.createElement("div");
+  titleRowEl.className = "sidebar-panel-title-row";
+  titleRowEl.appendChild(toggleBtn);
+  titleRowEl.appendChild(dragHandleEl);
 
-  if (descriptor.headerActions) {
-    for (const action of descriptor.headerActions) {
-      const actionBtn = document.createElement("button");
-      actionBtn.className = "sidebar-header-action-btn";
-      if (action.id) actionBtn.id = action.id;
-      if (action.iconHTML) {
-        actionBtn.innerHTML = action.iconHTML;
-      } else {
-        actionBtn.textContent = action.icon;
-      }
-      actionBtn.title = action.title;
-      actionBtn.setAttribute("aria-label", action.title);
-      actionBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        action.onClick();
-      });
-      headerEl.appendChild(actionBtn);
-    }
+  const { corner, below } = _splitHeaderActions(descriptor.headerActions ?? []);
+  if (corner) {
+    titleRowEl.appendChild(
+      _makeHeaderActionButton(corner, "sidebar-header-action-btn sidebar-title-action")
+    );
   }
 
-  headerEl.appendChild(moveBtn);
-  headerEl.appendChild(toggleBtn);
+  headerEl.appendChild(titleRowEl);
+
+  if (below.length > 0) {
+    const actionsEl = document.createElement("div");
+    actionsEl.className = "sidebar-panel-actions";
+    for (const action of below) {
+      actionsEl.appendChild(_makeHeaderActionButton(action, "sidebar-header-action-btn"));
+    }
+    headerEl.appendChild(actionsEl);
+  }
   wrapperEl.appendChild(headerEl);
 
   const contentEl = document.createElement("div");
@@ -1221,86 +1227,6 @@ function _buildPanelWrapper(
   );
 
   return { wrapperEl, contentEl };
-}
-
-/**
- * Open or close the compact 4-way dock selector popover menu anchored to `anchorBtn`.
- */
-function _toggleDockMenu(panelId: string, anchorBtn: HTMLElement): void {
-  if (isPanelPositionsLocked()) {
-    document.querySelectorAll(".sidebar-dock-menu").forEach((el) => el.remove());
-    return;
-  }
-
-  const existing = document.querySelector<HTMLElement>(".sidebar-dock-menu");
-  if (existing) {
-    const wasSamePanel = existing.dataset.panelId === panelId;
-    existing.remove();
-    if (wasSamePanel) return;
-  }
-
-  const panel = registeredPanels.get(panelId);
-  if (!panel) return;
-
-  const currentSide = panel.effectiveSide;
-  const rect = anchorBtn.getBoundingClientRect();
-
-  const menu = document.createElement("div");
-  menu.className = "sidebar-dock-menu";
-  menu.setAttribute("role", "menu");
-  menu.dataset.panelId = panelId;
-  menu.style.left = `${rect.left}px`;
-  menu.style.top = `${rect.bottom + 4}px`;
-
-  const options: Array<{ side: DockSide; label: string }> = [
-    { side: "left", label: "Left" },
-    { side: "right", label: "Right" },
-    { side: "top", label: "Top" },
-    { side: "bottom", label: "Bottom" },
-  ];
-
-  const closeMenu = (): void => {
-    menu.remove();
-    document.removeEventListener("mousedown", onOutsideMouseDown);
-    document.removeEventListener("keydown", onEscapeKey);
-  };
-
-  function onOutsideMouseDown(e: MouseEvent): void {
-    const target = e.target as Node | null;
-    if (target && !menu.contains(target) && !anchorBtn.contains(target)) {
-      closeMenu();
-    }
-  }
-
-  function onEscapeKey(e: KeyboardEvent): void {
-    if (e.key === "Escape") {
-      closeMenu();
-    }
-  }
-
-  for (const opt of options) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    const isCurrent = opt.side === currentSide;
-    btn.className = "sidebar-dock-menu-item" + (isCurrent ? " active is-active" : "");
-    btn.setAttribute("role", "menuitemradio");
-    btn.setAttribute("aria-checked", String(isCurrent));
-    btn.dataset.side = opt.side;
-    btn.dataset.dockSide = opt.side;
-    btn.textContent = opt.label;
-    btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      closeMenu();
-      movePanelToSide(panelId, opt.side);
-    });
-    menu.appendChild(btn);
-  }
-
-  document.body.appendChild(menu);
-  setTimeout(() => {
-    document.addEventListener("mousedown", onOutsideMouseDown);
-    document.addEventListener("keydown", onEscapeKey);
-  }, 0);
 }
 
 function _restoreAccordionFromSettings(panelId: string, side: DockSide): void {

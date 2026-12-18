@@ -66,9 +66,9 @@ export const ICON_VISIBILITY =
 export const ICON_STAR =
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960"><path d="m323-245 157-94 157 95-42-178 138-120-182-16-71-168-71 167-182 16 138 120-42 178Zm-90 125 65-281L80-590l288-25 112-265 112 265 288 25-218 189 65 281-247-149-247 149Zm247-355Z"/></svg>`;
 
-/** Material Symbols: keep — shown on a pinned row; click unpins. */
+/** Material Symbols Outlined: keep. FILL 0, weight 400, optical size 24. */
 export const ICON_PIN =
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960"><path d="m634-448 86 77v60H510v241l-30 30-30-30v-241H240v-60l80-77v-332h-50v-60h414v60h-50v332Zm-313 77h312l-59-55v-354H380v354l-59 55Zm156 0Z"/></svg>`;
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960"><path fill="currentColor" d="m640-480 80 80v80H520v240l-40 40-40-40v-240H240v-80l80-80v-280h-40v-80h400v80h-40v280Zm-286 80h252l-46-46v-314H400v314l-46 46Zm126 0Z"/></svg>`;
 
 /** Material Symbols: search — pinned or bookmarked file search. */
 export const ICON_SEARCH =

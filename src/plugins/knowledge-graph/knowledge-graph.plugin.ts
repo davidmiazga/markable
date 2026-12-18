@@ -9,10 +9,18 @@
  *   - Edge lines with directional arrows; bidirectional edges are thicker.
  *   - Ghost nodes (dashed outline) for broken wiki-link targets.
  *   - Click a node → open that note in the editor.
- *   - Hover a node → tooltip with title and connection count.
+ *   - Hover a node → tooltip, and light that note plus its linked notes
+ *     (rest of the graph dims), matching Obsidian's graph hover.
  *   - Drag a node → pin it at the dragged position (click again to unpin).
- *   - Mouse-wheel / two-finger zoom + pan; double-click background resets.
- *   - Search input dims non-matching nodes (does not remove them).
+ *   - Mouse-wheel / two-finger zoom + pan. The camera frames every node
+ *     when the layout settles, and again on a double-click of the background.
+ *   - Sidebar controls are an arrow (opens the content-area graph) and a
+ *     bottom add-on for search and filters. Zoom is the trackpad. Fit is
+ *     only on the large graph.
+ *   - Vault / Open note mode. Open note depth is 1, 2, or 3 links.
+ *   - Filters: hide orphans; show or hide tag nodes.
+ *   - Notes are colored by their folder. Labels stay hidden until hover
+ *     or until the view is zoomed in.
  *   - Layout persisted per vault in plugin settings.
  *   - Incremental updates on index changes without full graph rebuild.
  *
@@ -40,11 +48,14 @@ import type { SidebarPanelDescriptor } from "../markable-plugin-api";
 
 // Pure utility modules — bundled inline by Rollup.
 import {
-  buildGraphData,
+  buildViewGraphData,
+  getHoverHighlightIds,
   mergeNodeUpdate,
   type GraphNode,
   type GraphEdge,
   type GraphData,
+  type GraphViewMode,
+  type GraphFilterOptions,
 } from "./graph-builder";
 
 import {
@@ -74,8 +85,11 @@ const NODE_MIN_R = 5;
 /** Maximum node radius in pixels. */
 const NODE_MAX_R = 18;
 
-/** Zoom threshold below which labels are hidden to reduce clutter. */
-const LABEL_ZOOM_THRESHOLD = 0.6;
+/** Zoom level at which every label becomes visible. Below this, only the hovered note is labeled. */
+const LABEL_ZOOM_THRESHOLD = 1;
+
+/** Folder colors. Root notes share the first color; each folder name hashes into the rest. */
+const FOLDER_COLORS = ["#6b93e0", "#3d9a6a", "#d4a017", "#c46bdb", "#d4766a", "#3aa6a0", "#7a8cff"];
 
 /** Debounce ms for layout save after drag end. */
 const SAVE_DEBOUNCE_MS = 2000;
@@ -92,24 +106,48 @@ const SEARCH_DEBOUNCE_MS = 150;
  */
 const KNOWLEDGE_GRAPH_CSS = `
 .graph-panel { display: flex; flex-direction: column; height: 100%; overflow: hidden; font-family: var(--ui-font); }
-.graph-controls { display: flex; align-items: center; gap: 6px; padding: 6px 8px; flex-shrink: 0; border-bottom: 1px solid var(--border-color, rgba(128,128,128,.2)); }
-.graph-search { flex: 1; background: var(--input-bg, var(--bg-secondary)); border: 1px solid var(--input-border, var(--border-color)); border-radius: 4px; padding: 4px 8px; font-family: var(--ui-font); font-size: 12px; color: var(--text-color); min-width: 0; }
+.graph-expand { position: absolute; z-index: 5; top: 6px; right: 6px; width: 28px; height: 28px; padding: 0; border: none; border-radius: 6px; background: transparent; color: var(--muted-text, var(--text-muted)); cursor: pointer; display: flex; align-items: center; justify-content: center; }
+.graph-expand:hover { color: var(--text-color); background: var(--button-hover-bg, var(--bg-tertiary)); }
+.graph-expand svg, .graph-hud-btn svg { display: block; }
+.graph-addon { position: relative; display: flex; align-items: center; gap: 2px; height: 32px; padding: 0 4px; flex-shrink: 0; border-top: 1px solid var(--border-color, rgba(128,128,128,.18)); }
+.graph-hud-btn { background: transparent; border: none; border-radius: 6px; width: 26px; height: 26px; padding: 0; cursor: pointer; color: var(--muted-text, var(--text-muted)); display: flex; align-items: center; justify-content: center; }
+.graph-hud-btn:hover, .graph-hud-btn.is-active { background: var(--button-hover-bg, var(--bg-tertiary)); color: var(--text-color); }
+.graph-fit { margin-left: auto; border: none; background: transparent; color: var(--muted-text, var(--text-muted)); font-family: var(--ui-font); font-size: 11px; height: 26px; padding: 0 8px; border-radius: 6px; cursor: pointer; }
+.graph-fit:hover { color: var(--text-color); background: var(--button-hover-bg, var(--bg-tertiary)); }
+.graph-search { display: none; flex: 1; min-width: 0; background: var(--input-bg, var(--bg-secondary)); border: 1px solid var(--input-border, var(--border-color)); border-radius: 6px; padding: 3px 8px; font-family: var(--ui-font); font-size: 12px; color: var(--text-color); }
+.graph-search.is-open { display: block; }
 .graph-search:focus { outline: none; border-color: var(--accent-color); }
-.graph-zoom-controls { display: flex; gap: 2px; flex-shrink: 0; }
-.graph-zoom-controls button { background: var(--button-bg, var(--bg-secondary)); border: 1px solid var(--border-color, rgba(128,128,128,.2)); border-radius: 3px; width: 24px; height: 24px; cursor: pointer; font-size: 14px; display: flex; align-items: center; justify-content: center; color: var(--text-color); padding: 0; }
-.graph-zoom-controls button:hover { background: var(--button-hover-bg, var(--bg-tertiary)); }
+.graph-filter-menu { display: none; position: absolute; z-index: 6; left: 8px; bottom: calc(100% + 4px); width: 168px; padding: 8px; background: var(--menu-bg, var(--bg-secondary)); border: 1px solid var(--border-color, rgba(128,128,128,.25)); border-radius: 8px; box-shadow: 0 2px 8px var(--shadow-color, rgba(0,0,0,.12)); }
+.graph-filter-menu.is-open { display: flex; flex-direction: column; gap: 8px; }
+.graph-mode-toggle { display: flex; border: 1px solid var(--border-color, rgba(128,128,128,.2)); border-radius: 4px; overflow: hidden; }
+.graph-mode-btn { flex: 1; background: transparent; border: none; padding: 4px 6px; font-family: var(--ui-font); font-size: 11px; color: var(--muted-text, var(--text-muted)); cursor: pointer; }
+.graph-mode-btn.is-active { background: var(--button-hover-bg, var(--bg-tertiary)); color: var(--text-color); font-weight: 600; }
+.graph-depth { display: flex; align-items: center; gap: 6px; font-family: var(--ui-font); font-size: 11px; color: var(--muted-text, var(--text-muted)); }
+.graph-depth[hidden] { display: none; }
+.graph-depth input { flex: 1; min-width: 0; }
+.graph-filter-menu label { display: flex; align-items: center; gap: 6px; font-family: var(--ui-font); font-size: 11px; color: var(--text-color); cursor: pointer; user-select: none; }
+.graph-filter-menu input[type="checkbox"] { margin: 0; }
 .graph-container { flex: 1; position: relative; overflow: hidden; }
 .graph-svg { width: 100%; height: 100%; display: block; }
 .graph-node { cursor: pointer; transition: opacity 0.15s ease; }
 .graph-node-ghost { cursor: default; transition: opacity 0.15s ease; }
+.graph-node-tag { cursor: default; }
 .node-selected { stroke: var(--accent-color) !important; stroke-width: 2.5px !important; stroke-dasharray: none !important; }
+.graph-node-dimmed, .graph-edge-dimmed, .graph-label-dimmed { opacity: 0.15; }
+.graph-node-lit, .graph-edge-lit, .graph-label-lit { opacity: 1; }
 .graph-edge { pointer-events: none; transition: opacity 0.15s ease; }
-.graph-label { font-size: 11px; font-family: var(--ui-font); fill: var(--text-color); pointer-events: none; transition: opacity 0.15s ease; user-select: none; }
+.graph-label { font-size: 11px; font-family: var(--ui-font); fill: var(--text-color); pointer-events: none; opacity: 0; transition: opacity 0.15s ease; user-select: none; }
+.graph-labels-visible .graph-label { opacity: 0.92; }
+.graph-labels-visible .graph-label-dimmed { opacity: 0.15; }
+.graph-label-lit { opacity: 1; }
 .graph-tooltip { position: absolute; background: var(--tooltip-bg, var(--menu-bg, var(--bg-secondary))); border: 1px solid var(--border-color, rgba(128,128,128,.2)); border-radius: 6px; padding: 8px 12px; font-family: var(--ui-font); font-size: 12px; pointer-events: none; z-index: 100; max-width: 200px; color: var(--text-color); line-height: 1.5; box-shadow: 0 2px 8px var(--shadow-color, rgba(0,0,0,.12)); }
 .graph-tooltip strong { display: block; font-weight: 600; margin-bottom: 2px; }
 .graph-tooltip span, .graph-tooltip em { display: block; color: var(--muted-text, var(--text-muted)); font-size: 11px; }
-.graph-loading, .graph-empty, .graph-empty-vault { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 24px; color: var(--muted-text, var(--text-muted)); font-family: var(--ui-font); font-size: 13px; line-height: 1.6; gap: 8px; pointer-events: none; }
-.graph-no-connections { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); background: var(--tooltip-bg, var(--menu-bg, var(--bg-secondary))); border: 1px solid var(--border-color, rgba(128,128,128,.2)); border-radius: 6px; padding: 6px 12px; font-family: var(--ui-font); font-size: 11px; color: var(--muted-text, var(--text-muted)); pointer-events: none; white-space: nowrap; z-index: 10; }
+.graph-loading, .graph-empty, .graph-empty-vault, .graph-empty-local { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 24px; color: var(--muted-text, var(--text-muted)); font-family: var(--ui-font); font-size: 13px; line-height: 1.6; gap: 8px; pointer-events: none; }
+.graph-no-connections { position: absolute; left: 16px; right: 16px; top: 50%; transform: translateY(-50%); text-align: center; background: none; border: none; padding: 0; font-family: var(--ui-font); font-size: 12px; line-height: 1.5; color: var(--muted-text, var(--text-muted)); pointer-events: none; white-space: normal; z-index: 4; }
+.graph-stage { height: 100%; min-height: 0; display: flex; flex-direction: column; }
+.graph-stage .graph-container { flex: 1; min-height: 0; }
+body.has-custom-tab #custom-tab-host:has(.graph-stage) { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
 `;
 
 // ── Module-level state ────────────────────────────────────────────────────────
@@ -120,11 +158,46 @@ let _api: MarkablePluginAPI | null = null;
 /** The DOM container the panel is rendered into (set in render, cleared in destroy). */
 let _panelContainer: HTMLElement | null = null;
 
+/** Content-area graph, when the arrow has opened it. */
+let _stageRoot: HTMLElement | null = null;
+
+/** While opening the content-area graph, paint that surface instead of the sidebar. */
+let _forceRoot: HTMLElement | null = null;
+
 /** D3 force simulation instance. */
 let _simulation: ReturnType<typeof forceSimulation> | null = null;
 
-/** Current graph data snapshot. */
+/** Current graph data snapshot (what the SVG is rendering). */
 let _graphData: GraphData = { nodes: [], edges: [] };
+
+/** Vault graph vs local (open-note) graph. */
+let _viewMode: GraphViewMode = "vault";
+
+/** Display filters (orphans / tags). */
+let _filters: GraphFilterOptions = { hideOrphans: false, showTags: false };
+
+/** Open-note hop count. 1, 2, or 3. */
+let _localDepth = 1;
+
+/** Live zoom behaviour so the HUD buttons can scale without rebinding. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let _zoomBehavior: any = null;
+
+/** Live SVG selection used to apply a zoom transform. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let _svgSelection: any = null;
+
+/** True after the person pans or zooms, so the camera stops reframing. */
+let _userAdjustedZoom = false;
+
+/** Closes search and the filter menu when a click lands outside them. */
+let _popoverListener: ((event: PointerEvent) => void) | null = null;
+
+/** Last known open-note path (for local mode + tab-change detection). */
+let _activeFilePath: string | null = null;
+
+/** Tab-changed listener registered on window. */
+let _tabChangedListener: (() => void) | null = null;
 
 /**
  * Live node array mutated by D3 force simulation.
@@ -207,6 +280,59 @@ function nodeRadius(node: GraphNode): number {
 }
 
 /**
+ * Color a note by the folder it lives in. Notes in the vault root share one color.
+ * Ghosts and tags keep their own treatment in the renderer.
+ */
+function folderColor(path: string): string {
+  const parts = path.split("/").filter((part) => part.length > 0);
+  const folder = parts.length >= 2 ? parts[parts.length - 2] : "";
+  if (!folder) return FOLDER_COLORS[0];
+  let hash = 0;
+  for (const ch of folder) hash = (hash * 33 + ch.charCodeAt(0)) >>> 0;
+  return FOLDER_COLORS[hash % FOLDER_COLORS.length];
+}
+
+/**
+ * Zoom transform that fits every node inside the panel, with padding.
+ * Scale is capped so a single note does not fill the panel.
+ */
+function frameTransform(nodes: GraphNode[], width: number, height: number) {
+  const pad = 28;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const node of nodes) {
+    const x = node.x ?? 0;
+    const y = node.y ?? 0;
+    const r = nodeRadius(node) + 8;
+    minX = Math.min(minX, x - r);
+    maxX = Math.max(maxX, x + r);
+    minY = Math.min(minY, y - r);
+    maxY = Math.max(maxY, y + r);
+  }
+  if (!Number.isFinite(minX) || width < 40 || height < 40) return zoomIdentity;
+  const boundsWidth = Math.max(maxX - minX, 1);
+  const boundsHeight = Math.max(maxY - minY, 1);
+  const scale = Math.max(
+    0.05,
+    Math.min((width - pad * 2) / boundsWidth, (height - pad * 2) / boundsHeight, 1.6)
+  );
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+  return zoomIdentity.translate(width / 2 - cx * scale, height / 2 - cy * scale).scale(scale);
+}
+
+/** Frame the current nodes unless the person has already moved the camera. */
+function frameGraph(): void {
+  if (_userAdjustedZoom || !_zoomBehavior || !_svgSelection) return;
+  const svgEl = _svgSelection.node() as SVGSVGElement | null;
+  if (!svgEl) return;
+  const next = frameTransform(_simNodes, svgEl.clientWidth || 300, svgEl.clientHeight || 400);
+  _svgSelection.transition().duration(350).call(_zoomBehavior.transform, next);
+}
+
+/**
  * Position a tooltip so it stays within the panel's viewport.
  * Default position is (clientX + 12, clientY - 8). If the tooltip would
  * overflow the panel's right or bottom edge, it is nudged inward.
@@ -285,11 +411,51 @@ function removeCss(): void {
  * @param container - The sidebar panel container element.
  * @returns An object with references to key DOM elements.
  */
+const SEARCH_ICON = `<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15 15 L20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`;
+const FILTER_ICON = `<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`;
+const EXPAND_ICON = `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M7 17 L17 7" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/><path d="M10 7 H17 V14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+
+/** The surface that should show the live graph: the content area when it is open, otherwise the sidebar. */
+function graphSurface(): HTMLElement | null {
+  if (_forceRoot?.isConnected) return _forceRoot;
+  if (_stageRoot?.isConnected && document.body.classList.contains("has-custom-tab")) return _stageRoot;
+  return _panelContainer;
+}
+
+function filterMenuMarkup(): string {
+  return `
+    <button type="button" class="graph-hud-btn graph-search-toggle" title="Search" aria-label="Search">${SEARCH_ICON}</button>
+    <button type="button" class="graph-hud-btn graph-filter-toggle" title="Filters" aria-label="Filters">${FILTER_ICON}</button>
+    <input class="graph-search" placeholder="Search notes\u2026" type="search" />
+    <div class="graph-filter-menu">
+      <div class="graph-mode-toggle" role="group" aria-label="Graph scope">
+        <button type="button" class="graph-mode-btn" data-mode="vault">Vault</button>
+        <button type="button" class="graph-mode-btn" data-mode="local">Open note</button>
+      </div>
+      <label class="graph-depth" hidden>Depth
+        <input type="range" class="graph-depth-slider" min="1" max="3" step="1" value="1" />
+        <span class="graph-depth-value">1</span>
+      </label>
+      <label><input type="checkbox" class="graph-filter-orphans" /> Hide orphans</label>
+      <label><input type="checkbox" class="graph-filter-tags" /> Tags</label>
+    </div>
+  `;
+}
+
+function syncFilterControls(container: HTMLElement): void {
+  syncModeToggleUi(container);
+  const orphans = container.querySelector<HTMLInputElement>(".graph-filter-orphans");
+  const tags = container.querySelector<HTMLInputElement>(".graph-filter-tags");
+  if (orphans) orphans.checked = _filters.hideOrphans;
+  if (tags) tags.checked = _filters.showTags;
+  const depthSlider = container.querySelector<HTMLInputElement>(".graph-depth-slider");
+  const depthValue = container.querySelector<HTMLElement>(".graph-depth-value");
+  if (depthSlider) depthSlider.value = String(_localDepth);
+  if (depthValue) depthValue.textContent = String(_localDepth);
+}
+
 function buildPanelDom(container: HTMLElement): {
   searchInput: HTMLInputElement;
-  zoomInBtn: HTMLButtonElement;
-  zoomOutBtn: HTMLButtonElement;
-  zoomFitBtn: HTMLButtonElement;
   graphContainer: HTMLElement;
   svgEl: SVGSVGElement;
   edgesG: SVGGElement;
@@ -299,24 +465,14 @@ function buildPanelDom(container: HTMLElement): {
   loadingEl: HTMLElement;
   emptyEl: HTMLElement;
   emptyVaultEl: HTMLElement;
+  emptyLocalEl: HTMLElement;
 } {
   // Justification: this function is longer than 30 lines because it builds the
-  // complete panel DOM skeleton — an HTML template string that includes the SVG
-  // with defs/markers plus all overlay divs — then queries and returns 13 typed
-  // element references as a single named object. Splitting the template from the
-  // querySelector block would require passing `container` to a second function
-  // that returns the same struct, which reduces readability without reducing
-  // complexity. The function is purely declarative (no branching logic).
+  // complete panel DOM skeleton — mode toggle, filters, SVG with defs/markers,
+  // and overlay divs — then returns typed element references. The function is
+  // purely declarative (no branching logic).
   container.innerHTML = `
     <div class="graph-panel">
-      <div class="graph-controls">
-        <input class="graph-search" placeholder="Search notes\u2026" type="search" />
-        <div class="graph-zoom-controls">
-          <button class="graph-zoom-in">+</button>
-          <button class="graph-zoom-out">\u2212</button>
-          <button class="graph-zoom-fit">Fit</button>
-        </div>
-      </div>
       <div class="graph-container">
         <svg class="graph-svg" width="100%" height="100%">
           <defs>
@@ -335,20 +491,22 @@ function buildPanelDom(container: HTMLElement): {
             <g class="labels-g"></g>
           </g>
         </svg>
+        <button type="button" class="graph-expand" title="Open in the content area" aria-label="Open in the content area">${EXPAND_ICON}</button>
         <div class="graph-tooltip" style="display:none"></div>
         <div class="graph-loading" style="display:none">Building graph\u2026</div>
         <div class="graph-empty" style="display:none">No connections yet. Add [[wiki-links]] to connect notes.</div>
         <div class="graph-empty-vault" style="display:none">Activate a vault to see the graph.</div>
+        <div class="graph-empty-local" style="display:none">Open a note to see its local graph.</div>
         <div class="graph-no-connections" style="display:none">No connections found. Add [[wiki-links]] to connect notes.</div>
+      </div>
+      <div class="graph-addon">
+        ${filterMenuMarkup()}
       </div>
     </div>
   `;
 
   return {
     searchInput:   container.querySelector<HTMLInputElement>(".graph-search")!,
-    zoomInBtn:     container.querySelector<HTMLButtonElement>(".graph-zoom-in")!,
-    zoomOutBtn:    container.querySelector<HTMLButtonElement>(".graph-zoom-out")!,
-    zoomFitBtn:    container.querySelector<HTMLButtonElement>(".graph-zoom-fit")!,
     graphContainer: container.querySelector<HTMLElement>(".graph-container")!,
     svgEl:         container.querySelector<SVGSVGElement>(".graph-svg")!,
     edgesG:        container.querySelector<SVGGElement>(".edges-g")!,
@@ -358,6 +516,7 @@ function buildPanelDom(container: HTMLElement): {
     loadingEl:     container.querySelector<HTMLElement>(".graph-loading")!,
     emptyEl:       container.querySelector<HTMLElement>(".graph-empty")!,
     emptyVaultEl:  container.querySelector<HTMLElement>(".graph-empty-vault")!,
+    emptyLocalEl:  container.querySelector<HTMLElement>(".graph-empty-local")!,
   };
 }
 
@@ -366,17 +525,19 @@ function buildPanelDom(container: HTMLElement): {
 /** Show / hide the named overlay divs. Only one full overlay is visible at a time. */
 function showOverlay(
   container: HTMLElement,
-  which: "loading" | "empty" | "emptyVault" | "none"
+  which: "loading" | "empty" | "emptyVault" | "emptyLocal" | "none"
 ): void {
   const loadingEl    = container.querySelector<HTMLElement>(".graph-loading");
   const emptyEl      = container.querySelector<HTMLElement>(".graph-empty");
   const emptyVault   = container.querySelector<HTMLElement>(".graph-empty-vault");
+  const emptyLocal   = container.querySelector<HTMLElement>(".graph-empty-local");
   const noConnEl     = container.querySelector<HTMLElement>(".graph-no-connections");
   const svgEl        = container.querySelector<SVGSVGElement>(".graph-svg");
 
   if (loadingEl)  loadingEl.style.display  = which === "loading"    ? "flex" : "none";
   if (emptyEl)    emptyEl.style.display    = which === "empty"      ? "flex" : "none";
   if (emptyVault) emptyVault.style.display = which === "emptyVault" ? "flex" : "none";
+  if (emptyLocal) emptyLocal.style.display = which === "emptyLocal" ? "flex" : "none";
   // Clear the no-connections notice whenever an overlay changes.
   if (noConnEl)   noConnEl.style.display   = "none";
   if (svgEl)      svgEl.style.visibility   = which === "none" ? "visible" : "hidden";
@@ -474,27 +635,29 @@ function renderGraph(
   const svgSel = select(svgEl) as any;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const graphGSel = select(graphG) as any;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const labelsSel = select(labelsG) as any;
 
   // Casting zoomHandler to `any` here because the generic type parameters of
   // zoom<SVGSVGElement, unknown> conflict with d3-selection's .call() overload
   // resolution when both packages are in the same module. At runtime this is
   // always a valid D3 ZoomBehavior and the cast is safe.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  _userAdjustedZoom = false;
   const zoomHandler: any = zoom<SVGSVGElement, unknown>()
-    .scaleExtent([0.1, 4])
-    .on("zoom", (event: { transform: { k: number; x: number; y: number } }) => {
+    .scaleExtent([0.05, 4])
+    .on("zoom", (event: { sourceEvent: Event | null; transform: { k: number; x: number; y: number } }) => {
+      if (event.sourceEvent) _userAdjustedZoom = true;
       graphGSel.attr("transform", `translate(${event.transform.x},${event.transform.y}) scale(${event.transform.k})`);
-      // Hide labels when zoomed out too far to avoid clutter.
-      labelsSel.style("display", event.transform.k < LABEL_ZOOM_THRESHOLD ? "none" : "");
+      svgEl.classList.toggle("graph-labels-visible", event.transform.k >= LABEL_ZOOM_THRESHOLD);
     });
 
   svgSel.call(zoomHandler);
+  _zoomBehavior = zoomHandler;
+  _svgSelection = svgSel;
 
-  // Double-click background resets zoom to identity.
+  // Double-click the background frames every node. This view has no Fit button.
   svgSel.on("dblclick.zoom", () => {
-    svgSel.transition().duration(400).call(zoomHandler.transform, zoomIdentity);
+    _userAdjustedZoom = false;
+    frameGraph();
   });
 
   // ── Section: bind edge data ───────────────────────────────────────────────
@@ -519,9 +682,17 @@ function renderGraph(
     .selectAll<SVGCircleElement, GraphNode>("circle")
     .data(nodes)
     .join("circle")
-    .attr("class", (d) => d.isGhost ? "graph-node graph-node-ghost" : "graph-node")
+    .attr("class", (d) => {
+      if (d.isTag) return "graph-node graph-node-tag";
+      if (d.isGhost) return "graph-node graph-node-ghost";
+      return "graph-node";
+    })
     .attr("r", nodeRadius)
-    .attr("fill", (d) => d.isGhost ? "transparent" : "var(--accent-color)")
+    .attr("fill", (d) => {
+      if (d.isGhost) return "transparent";
+      if (d.isTag) return "var(--graph-tag-color, var(--muted-text, rgba(128,128,128,.55)))";
+      return folderColor(d.path);
+    })
     .attr("stroke", (d) => d.isGhost ? "var(--muted-text, rgba(128,128,128,.5))" : "none")
     .attr("stroke-dasharray", (d) => d.isGhost ? "3,2" : "none")
     .attr("stroke-width", (d) => d.isGhost ? 1.5 : 0);
@@ -534,10 +705,43 @@ function renderGraph(
     .attr("class", "graph-label")
     .text((d) => d.label);
 
+  // Snapshot used for hover neighbor lookup (string edge ids, pre-D3 mutation).
+  const hoverGraph: GraphData = {
+    nodes: nodes.map((n) => ({ ...n })),
+    edges: edges.map((e) => ({ ...e })),
+  };
+
+  /**
+   * Light the hovered node and every node sharing an edge with it; dim the rest.
+   * Clears highlight classes when `nodeId` is null.
+   */
+  function applyHoverHighlight(nodeId: string | null): void {
+    const lit = nodeId ? getHoverHighlightIds(hoverGraph, nodeId) : null;
+    nodeSel
+      .classed("graph-node-lit", (d) => lit !== null && lit.has(d.id))
+      .classed("graph-node-dimmed", (d) => lit !== null && !lit.has(d.id));
+    labelSel
+      .classed("graph-label-lit", (d) => lit !== null && lit.has(d.id))
+      .classed("graph-label-dimmed", (d) => lit !== null && !lit.has(d.id));
+    edgeSel
+      .classed("graph-edge-lit", (d) => {
+        if (!lit) return false;
+        const src = typeof d.source === "string" ? d.source : (d.source as unknown as GraphNode).id;
+        const tgt = typeof d.target === "string" ? d.target : (d.target as unknown as GraphNode).id;
+        return lit.has(src) && lit.has(tgt);
+      })
+      .classed("graph-edge-dimmed", (d) => {
+        if (!lit) return false;
+        const src = typeof d.source === "string" ? d.source : (d.source as unknown as GraphNode).id;
+        const tgt = typeof d.target === "string" ? d.target : (d.target as unknown as GraphNode).id;
+        return !(lit.has(src) && lit.has(tgt));
+      });
+  }
+
   // ── Section: node click handler ───────────────────────────────────────────
   nodeSel.on("click", function (event: MouseEvent, d: GraphNode) {
     event.stopPropagation(); // prevent background reset handler
-    if (d.isGhost) return;   // ghost nodes are not interactive (EC-33)
+    if (d.isGhost || d.isTag) return; // ghosts and tags are not openable
 
     // Open the file in the editor.
     const tabManager = (window as unknown as Record<string, { openFileInTab: (p: string) => Promise<boolean> }>).__MARKABLE_TAB_MANAGER__;
@@ -555,18 +759,21 @@ function renderGraph(
     select(this as SVGCircleElement).classed("node-selected", true);
   });
 
-  // ── Section: node hover tooltip ───────────────────────────────────────────
+  // ── Section: node hover tooltip + neighborhood highlight ──────────────────
   nodeSel.on("mouseenter", function (event: MouseEvent, d: GraphNode) {
+    applyHoverHighlight(d.id);
     tooltip.innerHTML = [
       `<strong>${escapeHtml(d.label)}</strong>`,
       `<span>${d.connectionCount} connection${d.connectionCount !== 1 ? "s" : ""}</span>`,
       d.isGhost ? "<em>Broken link</em>" : "",
+      d.isTag ? "<em>Tag</em>" : "",
     ].join("");
     positionTooltip(tooltip, event.clientX, event.clientY, container);
     tooltip.style.display = "block";
   });
 
   nodeSel.on("mouseleave", () => {
+    applyHoverHighlight(null);
     tooltip.style.display = "none";
   });
 
@@ -640,8 +847,9 @@ function renderGraph(
       .attr("text-anchor", "middle");
   });
 
-  // Simulation end: layout has stabilised → save it.
+  // Simulation end: layout has stabilised → frame it, then save it.
   (_simulation as ReturnType<typeof forceSimulation>).on("end", () => {
+    frameGraph();
     saveLayoutDebounced();
   });
 
@@ -650,6 +858,7 @@ function renderGraph(
   _simTimeCapHandle = setTimeout(() => {
     if (_simulation) {
       _simulation.stop();
+      frameGraph();
       saveLayoutDebounced();
     }
   }, SIM_MAX_MS);
@@ -665,55 +874,17 @@ function renderGraph(
         (d as GraphNode & { dimmed?: boolean }).dimmed = !matches;
         return matches ? "1" : "0.2";
       });
-      labelSel.style("opacity", (d: GraphNode) => {
-        if (!query) return "1";
-        return fuzzyMatch(d.label.toLowerCase(), query) ? "1" : "0";
-      });
+      labelSel.style("opacity", null);
       edgeSel.style("opacity", (d: GraphEdge) => {
         if (!query) return "0.6";
         const src = (d.source as unknown as GraphNode & { dimmed?: boolean });
         const tgt = (d.target as unknown as GraphNode & { dimmed?: boolean });
         return (src.dimmed || tgt.dimmed) ? "0.1" : "0.6";
       });
-    }, SEARCH_DEBOUNCE_MS) as EventListener;
+    }, SEARCH_DEBOUNCE_MS);
 
-    searchInput.addEventListener("input", applySearch);
+    searchInput.oninput = () => applySearch();
   }
-
-  // ── Section: zoom button handlers ─────────────────────────────────────────
-  attachZoomButtons(container, svgSel, zoomHandler);
-}
-
-/**
- * Attach click handlers to the zoom +/−/Fit buttons.
- *
- * @param container   - Panel container.
- * @param svgSel      - D3 selection wrapping the SVG element (typed as any to
- *                      avoid d3-selection generic conflicts with zoom/transition).
- * @param zoomHandler - The zoom behaviour instance (typed as any for same reason).
- */
-function attachZoomButtons(
-  container: HTMLElement,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  svgSel: any,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  zoomHandler: any
-): void {
-  const zoomIn  = container.querySelector<HTMLButtonElement>(".graph-zoom-in");
-  const zoomOut = container.querySelector<HTMLButtonElement>(".graph-zoom-out");
-  const zoomFit = container.querySelector<HTMLButtonElement>(".graph-zoom-fit");
-
-  zoomIn?.addEventListener("click", () => {
-    svgSel.transition().duration(200).call(zoomHandler.scaleBy, 1.5);
-  });
-
-  zoomOut?.addEventListener("click", () => {
-    svgSel.transition().duration(200).call(zoomHandler.scaleBy, 1 / 1.5);
-  });
-
-  zoomFit?.addEventListener("click", () => {
-    svgSel.transition().duration(400).call(zoomHandler.transform, zoomIdentity);
-  });
 }
 
 // ── Layout persistence ────────────────────────────────────────────────────────
@@ -757,53 +928,219 @@ function getPersistedLayout(vaultId: string): PersistedLayout | null {
 // ── Graph build and display ───────────────────────────────────────────────────
 
 /**
+ * Resolve the currently open note path from tab manager / current-file global.
+ */
+function resolveActiveFilePath(): string | null {
+  const win = window as unknown as {
+    __MARKABLE_TAB_MANAGER__?: { getActiveFilePath?: () => string | null };
+    __MARKABLE_CURRENT_FILE__?: string | null;
+  };
+  const fromTabs = win.__MARKABLE_TAB_MANAGER__?.getActiveFilePath?.() ?? null;
+  if (fromTabs) return fromTabs;
+  return win.__MARKABLE_CURRENT_FILE__ ?? null;
+}
+
+/**
+ * Sync mode-toggle button active state with `_viewMode`.
+ */
+function syncModeToggleUi(container: HTMLElement): void {
+  container.querySelectorAll<HTMLButtonElement>(".graph-mode-btn").forEach((btn) => {
+    btn.classList.toggle("is-active", btn.dataset.mode === _viewMode);
+  });
+  const depth = container.querySelector<HTMLElement>(".graph-depth");
+  if (depth) depth.hidden = _viewMode !== "local";
+}
+
+/**
+ * Wire Vault / Open note, orphan, and tag controls once after the panel DOM
+ * is built. Rebuilding the graph reuses the same listeners.
+ */
+function attachGraphControls(container: HTMLElement): void {
+  const searchToggle = container.querySelector<HTMLButtonElement>(".graph-search-toggle");
+  const searchInput = container.querySelector<HTMLInputElement>(".graph-search");
+  const filterToggle = container.querySelector<HTMLButtonElement>(".graph-filter-toggle");
+  const filterMenu = container.querySelector<HTMLElement>(".graph-filter-menu");
+
+  searchToggle?.addEventListener("click", () => {
+    const open = searchInput?.classList.toggle("is-open") ?? false;
+    searchToggle.classList.toggle("is-active", open);
+    if (open) searchInput?.focus();
+  });
+
+  filterToggle?.addEventListener("click", () => {
+    const open = filterMenu?.classList.toggle("is-open") ?? false;
+    filterToggle.classList.toggle("is-active", open);
+  });
+
+  if (_popoverListener) window.removeEventListener("pointerdown", _popoverListener);
+  _popoverListener = (event: PointerEvent) => {
+    const target = event.target as Element | null;
+    if (!target) return;
+    if (target.closest?.(".graph-search-toggle, .graph-search, .graph-filter-toggle, .graph-filter-menu, .graph-expand, .graph-fit")) return;
+    document.querySelectorAll(".graph-search.is-open, .graph-filter-menu.is-open").forEach((el) => {
+      el.classList.remove("is-open");
+    });
+    document.querySelectorAll(".graph-search-toggle.is-active, .graph-filter-toggle.is-active").forEach((el) => {
+      el.classList.remove("is-active");
+    });
+  };
+  window.addEventListener("pointerdown", _popoverListener);
+
+  container.querySelector<HTMLButtonElement>(".graph-expand")?.addEventListener("click", () => openGraphStage());
+  container.querySelector<HTMLButtonElement>(".graph-fit")?.addEventListener("click", () => {
+    _userAdjustedZoom = false;
+    frameGraph();
+  });
+
+  container.querySelectorAll<HTMLButtonElement>(".graph-mode-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mode = btn.dataset.mode as GraphViewMode | undefined;
+      if (!mode || mode === _viewMode) return;
+      _viewMode = mode;
+      syncModeToggleUi(container);
+      rebuildGraph();
+    });
+  });
+
+  const depthSlider = container.querySelector<HTMLInputElement>(".graph-depth-slider");
+  const depthValue = container.querySelector<HTMLElement>(".graph-depth-value");
+  depthSlider?.addEventListener("input", () => {
+    const next = Number(depthSlider.value);
+    _localDepth = next === 2 || next === 3 ? next : 1;
+    if (depthValue) depthValue.textContent = String(_localDepth);
+    if (_viewMode === "local") rebuildGraph();
+  });
+
+  const orphans = container.querySelector<HTMLInputElement>(".graph-filter-orphans");
+  orphans?.addEventListener("change", () => {
+    _filters = { ..._filters, hideOrphans: orphans.checked };
+    rebuildGraph();
+  });
+
+  const tags = container.querySelector<HTMLInputElement>(".graph-filter-tags");
+  tags?.addEventListener("change", () => {
+    _filters = { ..._filters, showTags: tags.checked };
+    rebuildGraph();
+  });
+}
+
+/**
  * Trigger a full graph rebuild from the current vault index.
  *
  * Shows a loading overlay, builds graph data, then calls renderGraph().
- * Called on vault switch and manual refresh.
+ * Called on vault switch, mode/filter changes, and manual refresh.
  */
 function rebuildGraph(): void {
   // Justification: this function is longer than 30 lines because it handles
-  // three guard cases (no panel, no vault, empty index), a loading overlay,
-  // graph data construction, a post-build overlay decision (EC-39 cases), and
-  // the renderGraph call with layout retrieval. Each guard is a single
-  // early-return path; collapsing them into a validator helper would add
-  // indirection without reducing the total line count.
-  if (!_panelContainer) return;
+  // vault/local empty states, filter options, overlay decisions (EC-39), and
+  // the renderGraph call. Each guard is a single early-return path.
+  const surface = graphSurface();
+  if (!surface) return;
+  if (_panelContainer) syncFilterControls(_panelContainer);
+  if (_stageRoot?.isConnected) syncFilterControls(_stageRoot);
 
   const vault = _vaultManager?.getActiveVault?.();
   if (!vault) {
-    showOverlay(_panelContainer, "emptyVault");
+    showOverlay(surface, "emptyVault");
     return;
   }
 
   const vaultIndex = _vaultManager?.getVaultIndex?.();
   if (!vaultIndex || vaultIndex.entries.length === 0) {
-    showOverlay(_panelContainer, "empty");
+    showOverlay(surface, "empty");
+    return;
+  }
+
+  _activeFilePath = resolveActiveFilePath();
+
+  if (_viewMode === "local" && !_activeFilePath) {
+    _graphData = { nodes: [], edges: [] };
+    showOverlay(surface, "emptyLocal");
     return;
   }
 
   // Show loading while graph data is prepared.
-  showOverlay(_panelContainer, "loading");
+  showOverlay(surface, "loading");
 
-  // Build graph data synchronously (pure function — no async needed).
-  _graphData = buildGraphData(vaultIndex.entries);
+  _graphData = buildViewGraphData(
+    vaultIndex.entries,
+    _viewMode,
+    _activeFilePath,
+    _filters,
+    _localDepth
+  );
 
-  // Determine which overlay (if any) to show after building.
-  if (_graphData.nodes.length < 2) {
-    // Fewer than 2 notes: show the empty state (no graph to render).
-    showOverlay(_panelContainer, "empty");
+  // Local mode with an open note that is not in the index → empty local.
+  if (_viewMode === "local" && _graphData.nodes.length === 0) {
+    showOverlay(surface, "emptyLocal");
     return;
   }
 
-  // 2+ nodes: always render the graph (EC-39 — nodes show even with 0 edges).
-  showOverlay(_panelContainer, "none");
+  // Vault: fewer than 2 notes keeps the existing empty state. Local: a lone
+  // open note (no links) still renders as the center of the local graph.
+  if (_viewMode === "vault" && _graphData.nodes.length < 2) {
+    showOverlay(surface, "empty");
+    return;
+  }
+
+  if (_graphData.nodes.length === 0) {
+    showOverlay(surface, "empty");
+    return;
+  }
+
+  // Nodes present: render (EC-39 — nodes show even with 0 edges).
+  showOverlay(surface, "none");
   const layout = getPersistedLayout(vault.id);
-  renderGraph(_panelContainer, _graphData, layout);
+  renderGraph(surface, _graphData, layout);
 
   // EC-39: show the no-connections notice as a non-blocking banner when there
   // are nodes but no edges. The graph still renders (nodes spaced by repulsion).
-  setNoConnectionsNotice(_panelContainer, _graphData.edges.length === 0);
+  setNoConnectionsNotice(surface, _graphData.edges.length === 0);
+}
+
+/**
+ * Open the same graph in the content area. The sidebar keeps the arrow and
+ * the bottom add-on. Fit lives only on this larger surface.
+ */
+function openGraphStage(): void {
+  if (!_api?.openCustomRenderTab) return;
+  _api.openCustomRenderTab("Graph", (host) => {
+    host.replaceChildren();
+    const root = document.createElement("div");
+    root.className = "graph-stage";
+    root.innerHTML = `
+      <div class="graph-container">
+        <svg class="graph-svg" width="100%" height="100%">
+          <g class="graph-g">
+            <g class="edges-g"></g>
+            <g class="nodes-g"></g>
+            <g class="labels-g"></g>
+          </g>
+        </svg>
+        <div class="graph-tooltip" style="display:none"></div>
+        <div class="graph-loading" style="display:none">Building graph\u2026</div>
+        <div class="graph-empty" style="display:none">No connections yet. Add [[wiki-links]] to connect notes.</div>
+        <div class="graph-empty-vault" style="display:none">Activate a vault to see the graph.</div>
+        <div class="graph-empty-local" style="display:none">Open a note to see its local graph.</div>
+        <div class="graph-no-connections" style="display:none">No connections found. Add [[wiki-links]] to connect notes.</div>
+      </div>
+      <div class="graph-addon">
+        ${filterMenuMarkup()}
+        <button type="button" class="graph-fit" title="Fit">Fit</button>
+      </div>
+    `;
+    host.appendChild(root);
+    _stageRoot = root;
+    _forceRoot = root;
+    syncFilterControls(root);
+    attachGraphControls(root);
+    rebuildGraph();
+    _forceRoot = null;
+    requestAnimationFrame(() => {
+      _userAdjustedZoom = false;
+      frameGraph();
+    });
+  });
 }
 
 // ── Plugin panel lifecycle ────────────────────────────────────────────────────
@@ -821,6 +1158,16 @@ function initGraph(container: HTMLElement): void {
   _panelContainer = container;
   _panelVisible = true;
   buildPanelDom(container);
+  syncModeToggleUi(container);
+  const orphans = container.querySelector<HTMLInputElement>(".graph-filter-orphans");
+  const tags = container.querySelector<HTMLInputElement>(".graph-filter-tags");
+  if (orphans) orphans.checked = _filters.hideOrphans;
+  if (tags) tags.checked = _filters.showTags;
+  const depthSlider = container.querySelector<HTMLInputElement>(".graph-depth-slider");
+  const depthValue = container.querySelector<HTMLElement>(".graph-depth-value");
+  if (depthSlider) depthSlider.value = String(_localDepth);
+  if (depthValue) depthValue.textContent = String(_localDepth);
+  attachGraphControls(container);
   rebuildGraph();
 }
 
@@ -834,6 +1181,14 @@ function initGraph(container: HTMLElement): void {
  */
 function teardownGraph(container: HTMLElement): void {
   _panelVisible = false;
+  if (_popoverListener) {
+    window.removeEventListener("pointerdown", _popoverListener);
+    _popoverListener = null;
+  }
+  _zoomBehavior = null;
+  _svgSelection = null;
+  _stageRoot = null;
+  _forceRoot = null;
   if (_simulation) {
     _simulation.stop();
   }
@@ -858,6 +1213,13 @@ function teardownGraph(container: HTMLElement): void {
 function handleIndexUpdated(event: VaultFileChangedEvent): void {
   if (!_panelContainer || !_panelVisible) return;
 
+  // Local mode, filters, and tags need a full rebuild from the index so the
+  // 1-hop neighborhood and tag nodes stay correct after edits.
+  if (_viewMode === "local" || _filters.hideOrphans || _filters.showTags) {
+    rebuildGraph();
+    return;
+  }
+
   // Retrieve the updated entry from the vault index (if available).
   const vaultIndex = _vaultManager?.getVaultIndex?.();
   const updatedEntry = vaultIndex?.entries.find((e: VaultIndexEntry) => e.path === event.path);
@@ -878,6 +1240,22 @@ const debouncedIncrementalRender = debounce(() => {
   showOverlay(_panelContainer, "none");
   renderGraph(_panelContainer, _graphData, layout);
 }, 300);
+
+/**
+ * Refresh the local graph when the open note changes.
+ */
+function handleTabChanged(): void {
+  if (!_panelContainer || !_panelVisible) return;
+  const nextPath = resolveActiveFilePath();
+  if (nextPath === _activeFilePath && _viewMode !== "local") {
+    _activeFilePath = nextPath;
+    return;
+  }
+  _activeFilePath = nextPath;
+  if (_viewMode === "local") {
+    rebuildGraph();
+  }
+}
 
 // ── Graph settings placeholder ────────────────────────────────────────────────
 
@@ -930,6 +1308,9 @@ const knowledgeGraphPlugin = {
       _vaultManager.onIndexUpdated(_handleIndexUpdated);
     }
 
+    _tabChangedListener = () => handleTabChanged();
+    window.addEventListener("markable-tab-changed", _tabChangedListener);
+
     const descriptor: SidebarPanelDescriptor = {
       id: "knowledge-graph",
       title: "Graph",
@@ -943,12 +1324,21 @@ const knowledgeGraphPlugin = {
       },
       headerActions: [
         {
-          icon: "\u27F3",
+          id: "graph-refresh-btn",
+          icon: "",
+          iconHTML:
+            `<svg width="18" height="18" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">` +
+            `<path d="M13.2 8a5.2 5.2 0 1 1-1.4-3.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>` +
+            `<path d="M12.2 2.2v3.1H9.1" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>` +
+            `</svg>`,
           title: "Refresh",
           onClick: () => rebuildGraph(),
         },
         {
-          icon: "\u2699",
+          id: "graph-settings-btn",
+          icon: "",
+          iconHTML:
+            `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960"><path fill="currentColor" d="m370-80-16-128q-13-5-24.5-12T307-235l-119 50L78-375l103-78q-1-7-1-13.5v-27q0-6.5 1-13.5L78-585l110-190 119 50q11-8 23-15t24-12l16-128h220l16 128q13 5 24.5 12t22.5 15l119-50 110 190-103 78q1 7 1 13.5v27q0 6.5-2 13.5l103 78-110 190-118-50q-11 8-23 15t-24 12L590-80H370Zm70-80h79l14-106q31-8 57.5-23.5T639-327l99 41 39-68-86-65q5-14 7-29.5t2-31.5q0-16-2-31.5t-7-29.5l86-65-39-68-99 42q-22-23-48.5-38.5T533-694l-13-106h-79l-14 106q-31 8-57.5 23.5T321-633l-99-41-39 68 86 64q-5 15-7 30t-2 32q0 16 2 31t7 30l-86 65 39 68 99-42q22 23 48.5 38.5T427-266l13 106Zm42-180q58 0 99-41t41-99q0-58-41-99t-99-41q-59 0-99.5 41T342-480q0 58 40.5 99t99.5 41Zm-2-140Z"/></svg>`,
           title: "Graph settings",
           onClick: () => openGraphSettings(),
         },
@@ -1001,9 +1391,16 @@ const knowledgeGraphPlugin = {
     api.unregisterSidebarPanel("knowledge-graph");
     removeCss();
 
+    if (_tabChangedListener) {
+      window.removeEventListener("markable-tab-changed", _tabChangedListener);
+      _tabChangedListener = null;
+    }
+
     // Reset module state.
     _api = null;
     _panelContainer = null;
+    _stageRoot = null;
+    _forceRoot = null;
     _simulation = null;
     _graphData = { nodes: [], edges: [] };
     _simNodes = [];
@@ -1012,6 +1409,17 @@ const knowledgeGraphPlugin = {
     _handleVaultChanged = null;
     _handleIndexUpdated = null;
     _panelVisible = false;
+    _viewMode = "vault";
+    _filters = { hideOrphans: false, showTags: false };
+    _localDepth = 1;
+    _zoomBehavior = null;
+    _svgSelection = null;
+    _userAdjustedZoom = false;
+    if (_popoverListener) {
+      window.removeEventListener("pointerdown", _popoverListener);
+      _popoverListener = null;
+    }
+    _activeFilePath = null;
   },
 
   /**
@@ -1025,7 +1433,12 @@ const knowledgeGraphPlugin = {
       getSimulation:  () => _simulation,
       getGraphData:   () => _graphData,
       getSettings:    () => _settings,
+      getViewMode:    () => _viewMode,
+      getFilters:     () => ({ ..._filters }),
+      setViewMode:    (mode: GraphViewMode) => { _viewMode = mode; },
+      setFilters:     (filters: GraphFilterOptions) => { _filters = { ...filters }; },
       triggerRebuild: () => rebuildGraph(),
+      handleTabChanged: () => handleTabChanged(),
     };
   },
 };

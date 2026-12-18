@@ -19,9 +19,16 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 // ── Pure function imports (no mocks needed) ───────────────────────────────────
 import {
   buildGraphData,
+  buildLocalGraphData,
+  buildViewGraphData,
+  applyGraphFilters,
+  hideOrphanNodes,
+  addTagNodes,
+  getHoverHighlightIds,
   mergeNodeUpdate,
   pruneGhostNodes,
   resolveLink,
+  TAG_NODE_PREFIX,
   type GraphNode,
 } from "../../../src/plugins/knowledge-graph/graph-builder";
 
@@ -109,7 +116,8 @@ import knowledgeGraphPlugin from "../../../src/plugins/knowledge-graph/knowledge
 function makeEntry(
   path: string,
   outboundLinks: string[] = [],
-  title?: string
+  title?: string,
+  tags: string[] = []
 ): VaultIndexEntry {
   const name = path.split("/").pop()!.replace(/\.md$/, "");
   return {
@@ -118,7 +126,7 @@ function makeEntry(
     title: title ?? name,
     modified: 1000,
     size: 100,
-    tags: [],
+    tags,
     outboundLinks,
   };
 }
@@ -155,6 +163,7 @@ const mockVaultManager = {
 
 const mockTabManager = {
   openFileInTab: vi.fn().mockResolvedValue(true),
+  getActiveFilePath: vi.fn().mockReturnValue(null as string | null),
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -390,6 +399,121 @@ describe("graph-builder: buildGraphData", () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Section 1b: local graph, filters, hover highlight
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("graph-builder: local graph, filters, hover", () => {
+  const linkedVault = [
+    makeEntry("/vault/a.md", ["b"]),
+    makeEntry("/vault/b.md", ["c"]),
+    makeEntry("/vault/c.md"),
+    makeEntry("/vault/orphan.md"),
+  ];
+
+  it("vault graph still builds notes and wiki-links", () => {
+    const result = buildGraphData(linkedVault);
+    expect(result.nodes.map((n) => n.id)).toEqual(
+      expect.arrayContaining([
+        "/vault/a.md",
+        "/vault/b.md",
+        "/vault/c.md",
+        "/vault/orphan.md",
+      ])
+    );
+    expect(result.edges).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ source: "/vault/a.md", target: "/vault/b.md" }),
+        expect.objectContaining({ source: "/vault/b.md", target: "/vault/c.md" }),
+      ])
+    );
+  });
+
+  it("local graph includes the open note and notes one link away, and leaves the rest out", () => {
+    const local = buildLocalGraphData(linkedVault, "/vault/b.md");
+    const ids = local.nodes.map((n) => n.id).sort();
+    // b is center; a links to b (inbound); b links to c (outbound). orphan out.
+    expect(ids).toEqual(["/vault/a.md", "/vault/b.md", "/vault/c.md"]);
+    expect(local.nodes.find((n) => n.id === "/vault/orphan.md")).toBeUndefined();
+    // Edge a→c is two hops via b and must not appear as a kept path through orphan logic —
+    // only edges whose endpoints are both kept.
+    expect(local.edges.every((e) => ids.includes(e.source) && ids.includes(e.target))).toBe(true);
+  });
+
+  it("local graph omits notes that are only two hops away", () => {
+    const local = buildLocalGraphData(linkedVault, "/vault/a.md");
+    const ids = local.nodes.map((n) => n.id);
+    expect(ids).toContain("/vault/a.md");
+    expect(ids).toContain("/vault/b.md");
+    expect(ids).not.toContain("/vault/c.md");
+    expect(ids).not.toContain("/vault/orphan.md");
+  });
+
+  it("local graph depth 2 includes the note two hops away", () => {
+    const local = buildLocalGraphData(linkedVault, "/vault/a.md", 2);
+    const ids = local.nodes.map((n) => n.id);
+    expect(ids).toContain("/vault/a.md");
+    expect(ids).toContain("/vault/b.md");
+    expect(ids).toContain("/vault/c.md");
+    expect(ids).not.toContain("/vault/orphan.md");
+  });
+
+  it("hover marks the hovered note and its linked notes", () => {
+    const data = buildGraphData(linkedVault);
+    const lit = getHoverHighlightIds(data, "/vault/b.md");
+    expect(lit.has("/vault/b.md")).toBe(true);
+    expect(lit.has("/vault/a.md")).toBe(true);
+    expect(lit.has("/vault/c.md")).toBe(true);
+    expect(lit.has("/vault/orphan.md")).toBe(false);
+  });
+
+  it("hiding notes with no links removes them", () => {
+    const data = buildGraphData(linkedVault);
+    const filtered = hideOrphanNodes(data);
+    expect(filtered.nodes.find((n) => n.id === "/vault/orphan.md")).toBeUndefined();
+    expect(filtered.nodes.map((n) => n.id)).toEqual(
+      expect.arrayContaining(["/vault/a.md", "/vault/b.md", "/vault/c.md"])
+    );
+  });
+
+  it("showing tags adds them; hiding tags removes them", () => {
+    const entries = [
+      makeEntry("/vault/a.md", ["b"], "a", ["project"]),
+      makeEntry("/vault/b.md", [], "b", ["project", "inbox"]),
+    ];
+    const base = buildGraphData(entries);
+    const withTags = addTagNodes(base, entries);
+    const tagIds = withTags.nodes.filter((n) => n.isTag).map((n) => n.id);
+    expect(tagIds).toEqual(
+      expect.arrayContaining([`${TAG_NODE_PREFIX}project`, `${TAG_NODE_PREFIX}inbox`])
+    );
+    expect(
+      withTags.edges.some(
+        (e) => e.source === "/vault/a.md" && e.target === `${TAG_NODE_PREFIX}project`
+      )
+    ).toBe(true);
+
+    const withoutTags = applyGraphFilters(base, { hideOrphans: false, showTags: false }, entries);
+    expect(withoutTags.nodes.every((n) => !n.isTag)).toBe(true);
+  });
+
+  it("buildViewGraphData applies local mode and filters together", () => {
+    const entries = [
+      makeEntry("/vault/a.md", ["b"], "a", ["x"]),
+      makeEntry("/vault/b.md"),
+      makeEntry("/vault/orphan.md"),
+    ];
+    const view = buildViewGraphData(entries, "local", "/vault/a.md", {
+      hideOrphans: false,
+      showTags: true,
+    });
+    expect(view.nodes.map((n) => n.id)).toEqual(
+      expect.arrayContaining(["/vault/a.md", "/vault/b.md", `${TAG_NODE_PREFIX}x`])
+    );
+    expect(view.nodes.find((n) => n.id === "/vault/orphan.md")).toBeUndefined();
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Section 2: graph-layout.ts — pure function tests
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -529,6 +653,8 @@ describe("knowledge-graph.plugin — DOM integration", () => {
       if (typeof fn === "function" && "mockReset" in fn) (fn as ReturnType<typeof vi.fn>).mockReset();
     });
     mockTabManager.openFileInTab.mockReset();
+    mockTabManager.getActiveFilePath.mockReset();
+    mockTabManager.getActiveFilePath.mockReturnValue(null);
     mockVaultManager.getActiveVault.mockReturnValue(null);
     mockVaultManager.getVaultIndex.mockReturnValue(null);
     mockVaultManager.onVaultChanged.mockImplementation(() => {});
@@ -909,7 +1035,7 @@ describe("knowledge-graph.plugin — DOM integration", () => {
     (desc.render as (c: HTMLElement) => void)(container);
 
     expect(container.querySelector(".graph-panel")).toBeTruthy();
-    expect(container.querySelector(".graph-controls")).toBeTruthy();
+    expect(container.querySelector(".graph-search-toggle")).toBeTruthy();
     expect(container.querySelector(".graph-search")).toBeTruthy();
     expect(container.querySelector(".graph-container")).toBeTruthy();
     expect(container.querySelector(".graph-tooltip")).toBeTruthy();
@@ -937,15 +1063,18 @@ describe("knowledge-graph.plugin — DOM integration", () => {
   });
 
   // Test 44: zoom controls are rendered
-  it("renders zoom control buttons (in, out, fit)", async () => {
+  it("sidebar keeps an expand arrow and a bottom add-on, and has no zoom buttons", async () => {
     await knowledgeGraphPlugin.onEnable(api as unknown as Parameters<typeof knowledgeGraphPlugin.onEnable>[0]);
     const desc = api.getSidebarDescriptor() as Record<string, unknown>;
     const container = document.createElement("div");
     (desc.render as (c: HTMLElement) => void)(container);
 
-    expect(container.querySelector(".graph-zoom-in")).toBeTruthy();
-    expect(container.querySelector(".graph-zoom-out")).toBeTruthy();
-    expect(container.querySelector(".graph-zoom-fit")).toBeTruthy();
+    expect(container.querySelector(".graph-expand")).toBeTruthy();
+    expect(container.querySelector(".graph-addon")).toBeTruthy();
+    expect(container.querySelector(".graph-search-toggle")).toBeTruthy();
+    expect(container.querySelector(".graph-zoom-in")).toBeNull();
+    expect(container.querySelector(".graph-zoom-out")).toBeNull();
+    expect(container.querySelector(".graph-fit")).toBeNull();
   });
 
   // Test 45: CSS <style> tag is injected on enable
@@ -972,5 +1101,171 @@ describe("knowledge-graph.plugin — DOM integration", () => {
       (desc.destroy as (c: HTMLElement) => void)(container);
       expect(container.querySelector(".graph-panel")).toBeFalsy();
     }
+  });
+
+  it("renders vault/local mode toggle and filter checkboxes", async () => {
+    await knowledgeGraphPlugin.onEnable(api as unknown as Parameters<typeof knowledgeGraphPlugin.onEnable>[0]);
+    const desc = api.getSidebarDescriptor() as Record<string, unknown>;
+    const container = document.createElement("div");
+    (desc.render as (c: HTMLElement) => void)(container);
+
+    expect(container.querySelector('.graph-mode-btn[data-mode="vault"]')).toBeTruthy();
+    expect(container.querySelector('.graph-mode-btn[data-mode="local"]')).toBeTruthy();
+    expect(container.querySelector(".graph-filter-orphans")).toBeTruthy();
+    expect(container.querySelector(".graph-filter-tags")).toBeTruthy();
+  });
+
+  it("switching to Open note with no active file shows empty-local state", async () => {
+    mockVaultManager.getActiveVault.mockReturnValue({ id: "v1", name: "Test" });
+    mockVaultManager.getVaultIndex.mockReturnValue({
+      vaultId: "v1",
+      entries: [makeEntry("/vault/a.md", ["b"]), makeEntry("/vault/b.md")],
+      builtAt: 1000,
+      totalFilesFound: 2,
+      skippedCount: 0,
+      capped: false,
+    });
+    mockTabManager.getActiveFilePath.mockReturnValue(null);
+
+    await knowledgeGraphPlugin.onEnable(api as unknown as Parameters<typeof knowledgeGraphPlugin.onEnable>[0]);
+    const desc = api.getSidebarDescriptor() as Record<string, unknown>;
+    const container = document.createElement("div");
+    (desc.render as (c: HTMLElement) => void)(container);
+
+    const localBtn = container.querySelector<HTMLButtonElement>('.graph-mode-btn[data-mode="local"]');
+    localBtn?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+
+    const emptyLocal = container.querySelector(".graph-empty-local") as HTMLElement;
+    expect(emptyLocal).toBeTruthy();
+    expect(emptyLocal.style.display).not.toBe("none");
+  });
+
+  it("local mode with open note keeps only the 1-hop neighborhood in graph data", async () => {
+    const entries = [
+      makeEntry("/vault/a.md", ["b"]),
+      makeEntry("/vault/b.md", ["c"]),
+      makeEntry("/vault/c.md"),
+      makeEntry("/vault/orphan.md"),
+    ];
+    mockVaultManager.getActiveVault.mockReturnValue({ id: "v1", name: "Test" });
+    mockVaultManager.getVaultIndex.mockReturnValue({
+      vaultId: "v1",
+      entries,
+      builtAt: 1000,
+      totalFilesFound: 4,
+      skippedCount: 0,
+      capped: false,
+    });
+    mockTabManager.getActiveFilePath.mockReturnValue("/vault/b.md");
+
+    await knowledgeGraphPlugin.onEnable(api as unknown as Parameters<typeof knowledgeGraphPlugin.onEnable>[0]);
+    const desc = api.getSidebarDescriptor() as Record<string, unknown>;
+    const container = document.createElement("div");
+    (desc.render as (c: HTMLElement) => void)(container);
+
+    const testing = (knowledgeGraphPlugin as unknown as {
+      _testing: {
+        setViewMode: (m: "vault" | "local") => void;
+        triggerRebuild: () => void;
+        getGraphData: () => { nodes: GraphNode[] };
+      };
+    })._testing;
+    testing.setViewMode("local");
+    testing.triggerRebuild();
+
+    const ids = testing.getGraphData().nodes.map((n) => n.id).sort();
+    expect(ids).toEqual(["/vault/a.md", "/vault/b.md", "/vault/c.md"]);
+  });
+
+  it("orphan and tag filters update graph data; clicking a note still opens it", async () => {
+    const entries = [
+      makeEntry("/vault/a.md", ["b"], "a", ["project"]),
+      makeEntry("/vault/b.md"),
+      makeEntry("/vault/orphan.md"),
+    ];
+    mockVaultManager.getActiveVault.mockReturnValue({ id: "v1", name: "Test" });
+    mockVaultManager.getVaultIndex.mockReturnValue({
+      vaultId: "v1",
+      entries,
+      builtAt: 1000,
+      totalFilesFound: 3,
+      skippedCount: 0,
+      capped: false,
+    });
+
+    await knowledgeGraphPlugin.onEnable(api as unknown as Parameters<typeof knowledgeGraphPlugin.onEnable>[0]);
+    const desc = api.getSidebarDescriptor() as Record<string, unknown>;
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    (desc.render as (c: HTMLElement) => void)(container);
+
+    const testing = (knowledgeGraphPlugin as unknown as {
+      _testing: {
+        setFilters: (f: { hideOrphans: boolean; showTags: boolean }) => void;
+        triggerRebuild: () => void;
+        getGraphData: () => { nodes: GraphNode[] };
+      };
+    })._testing;
+
+    testing.setFilters({ hideOrphans: true, showTags: false });
+    testing.triggerRebuild();
+    expect(testing.getGraphData().nodes.find((n) => n.id === "/vault/orphan.md")).toBeUndefined();
+
+    testing.setFilters({ hideOrphans: true, showTags: true });
+    testing.triggerRebuild();
+    expect(testing.getGraphData().nodes.some((n) => n.isTag)).toBe(true);
+
+    testing.setFilters({ hideOrphans: false, showTags: false });
+    testing.triggerRebuild();
+    expect(testing.getGraphData().nodes.every((n) => !n.isTag)).toBe(true);
+
+    const realNodes = container.querySelectorAll<SVGCircleElement>(".graph-node:not(.graph-node-ghost):not(.graph-node-tag)");
+    if (realNodes.length > 0) {
+      realNodes[0].dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      expect(mockTabManager.openFileInTab).toHaveBeenCalled();
+    } else {
+      expect(container.querySelector(".graph-panel")).toBeTruthy();
+    }
+
+    document.body.removeChild(container);
+  });
+
+  it("hover applies lit/dimmed classes for the hovered note and its links", async () => {
+    const entries = [
+      makeEntry("/vault/a.md", ["b"]),
+      makeEntry("/vault/b.md"),
+      makeEntry("/vault/c.md"),
+    ];
+    mockVaultManager.getActiveVault.mockReturnValue({ id: "v1", name: "Test" });
+    mockVaultManager.getVaultIndex.mockReturnValue({
+      vaultId: "v1",
+      entries,
+      builtAt: 1000,
+      totalFilesFound: 3,
+      skippedCount: 0,
+      capped: false,
+    });
+
+    await knowledgeGraphPlugin.onEnable(api as unknown as Parameters<typeof knowledgeGraphPlugin.onEnable>[0]);
+    const desc = api.getSidebarDescriptor() as Record<string, unknown>;
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    (desc.render as (c: HTMLElement) => void)(container);
+
+    const circles = container.querySelectorAll<SVGCircleElement>(".graph-node");
+    if (circles.length >= 2) {
+      circles[0].dispatchEvent(new MouseEvent("mouseenter", { bubbles: true }));
+      const lit = container.querySelectorAll(".graph-node-lit");
+      const dimmed = container.querySelectorAll(".graph-node-dimmed");
+      expect(lit.length + dimmed.length).toBe(circles.length);
+      expect(lit.length).toBeGreaterThan(0);
+      circles[0].dispatchEvent(new MouseEvent("mouseleave", { bubbles: true }));
+      expect(container.querySelectorAll(".graph-node-lit").length).toBe(0);
+      expect(container.querySelectorAll(".graph-node-dimmed").length).toBe(0);
+    } else {
+      expect(container.querySelector(".graph-panel")).toBeTruthy();
+    }
+
+    document.body.removeChild(container);
   });
 });

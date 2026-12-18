@@ -46,7 +46,6 @@ import {
   ICON_ADD_CIRCLE,
   ICON_STAR,
   ICON_PIN,
-  ICON_SEARCH,
 } from "./icons/material/index";
 
 // Pure utility modules — bundled inline by Rollup (no window globals needed).
@@ -1604,6 +1603,7 @@ interface IconSet {
  * so we add them here for consistent 16×16 rendering.
  */
 function wrapSvg(svg: string, size: number): string {
+  if (/\swidth="/.test(svg)) return svg;
   return svg.replace("<svg ", `<svg width="${size}" height="${size}" `);
 }
 
@@ -1985,7 +1985,7 @@ export function renderPanel(): void {
   pinSearch.type = "button";
   pinSearch.className = "file-browser-search-save";
   pinSearch.title = "Pin this search";
-  pinSearch.innerHTML = wrapSvg(ICON_SEARCH, 16);
+  pinSearch.innerHTML = ICON_PIN;
   pinSearch.hidden = !searchInput.value.trim();
   const bookmarkSearch = document.createElement("button");
   bookmarkSearch.type = "button";
@@ -5134,7 +5134,7 @@ function makePanelDescriptor(): SidebarPanelDescriptor {
       {
         id: "file-browser-pin-canvas",
         icon: "",
-        iconHTML: `<svg width="13" height="13" viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg"><rect x="1" y="3" width="8" height="6" rx="1" stroke="currentColor" stroke-width="1.3"/><rect x="4" y="5" width="8" height="6" rx="1" stroke="currentColor" stroke-width="1.3"/></svg>`,
+        iconHTML: ICON_PIN,
         title: "Pin canvas",
         onClick: () => openPinCanvas(),
       },

@@ -940,53 +940,109 @@ describe("SidebarManager — movePanel", () => {
     expect(rightEl!.querySelector('.sidebar-panel-wrapper[data-panel-id="test-panel"]')).toBeNull();
   });
 
-  it("move button exists in panel header with inline SVG dock icon after registration", () => {
+  it("header has no dock icon; dragging the name is how a panel moves", () => {
     init();
     register("plugin-a", makeDescriptor("panel-1", "right"));
 
     const wrapper = document.querySelector('.sidebar-panel-wrapper[data-panel-id="panel-1"]');
     expect(wrapper).not.toBeNull();
-
-    // The .sidebar-move-btn must be present inside the wrapper with an inline SVG icon.
-    const moveBtn = wrapper!.querySelector(".sidebar-move-btn");
-    expect(moveBtn).not.toBeNull();
-    expect(moveBtn!.querySelector("svg")).not.toBeNull();
+    expect(wrapper!.querySelector(".sidebar-move-btn")).toBeNull();
+    expect(wrapper!.querySelector(".sidebar-panel-drag-handle")).not.toBeNull();
   });
 
-  it("clicking .sidebar-move-btn opens 4-way dock picker and selecting Top or Bottom moves panel there", () => {
+  it("header is a chevron and a name, with option icons in the row under the name", () => {
+    init();
+    register("plugin-a", {
+      ...makeDescriptor("panel-1", "right"),
+      headerActions: [
+        { icon: "S", title: "Search", onClick: () => {} },
+        { icon: "P", title: "Pin", onClick: () => {} },
+      ],
+    });
+
+    const header = document.querySelector(
+      '.sidebar-panel-wrapper[data-panel-id="panel-1"] .sidebar-panel-header'
+    );
+    expect(header).not.toBeNull();
+    expect(header!.querySelector(".sidebar-panel-icon")).toBeNull();
+
+    const toggle = header!.querySelector(".sidebar-accordion-toggle")!;
+    const title = header!.querySelector(".sidebar-panel-title")!;
+    expect(
+      toggle.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+
+    const titleRow = header!.querySelector(".sidebar-panel-title-row")!;
+    expect(titleRow.querySelector(".sidebar-title-action")).toBeNull();
+    const actions = header!.querySelector(".sidebar-panel-actions")!;
+    expect(
+      Array.from(actions.querySelectorAll(".sidebar-header-action-btn")).map((el) => el.getAttribute("aria-label"))
+    ).toEqual(["Search", "Pin"]);
+    expect(header!.querySelector(".sidebar-move-btn")).toBeNull();
+  });
+
+  it("a single header icon sits on the right of the title", () => {
+    init();
+    register("plugin-a", {
+      ...makeDescriptor("panel-1", "right"),
+      headerActions: [{ icon: "+", title: "Choose schema file", onClick: () => {} }],
+    });
+
+    const header = document.querySelector(
+      '.sidebar-panel-wrapper[data-panel-id="panel-1"] .sidebar-panel-header'
+    )!;
+    const corner = header.querySelector(".sidebar-panel-title-row .sidebar-title-action");
+    expect(corner?.getAttribute("aria-label")).toBe("Choose schema file");
+    expect(header.querySelector(".sidebar-panel-actions")).toBeNull();
+  });
+
+  it("an ellipsis or gear sits on the right of the title and the other icons stay below", () => {
+    init();
+    register("plugin-a", {
+      ...makeDescriptor("panel-1", "right"),
+      headerActions: [
+        { icon: "S", title: "Search", onClick: () => {} },
+        { icon: "⋯", title: "Manage Vaults", onClick: () => {} },
+        { icon: "P", title: "Pin", onClick: () => {} },
+      ],
+    });
+    register("plugin-b", {
+      ...makeDescriptor("panel-2", "right"),
+      headerActions: [
+        { icon: "↻", title: "Refresh", onClick: () => {} },
+        { icon: "⚙", title: "Graph settings", onClick: () => {} },
+      ],
+    });
+
+    const files = document.querySelector(
+      '.sidebar-panel-wrapper[data-panel-id="panel-1"] .sidebar-panel-header'
+    )!;
+    expect(files.querySelector(".sidebar-title-action")?.getAttribute("aria-label")).toBe("Manage Vaults");
+    expect(
+      Array.from(files.querySelectorAll(".sidebar-panel-actions .sidebar-header-action-btn")).map((el) =>
+        el.getAttribute("aria-label")
+      )
+    ).toEqual(["Search", "Pin"]);
+
+    const graph = document.querySelector(
+      '.sidebar-panel-wrapper[data-panel-id="panel-2"] .sidebar-panel-header'
+    )!;
+    expect(graph.querySelector(".sidebar-title-action")?.getAttribute("aria-label")).toBe("Graph settings");
+    expect(
+      graph.querySelector(".sidebar-panel-actions .sidebar-header-action-btn")?.getAttribute("aria-label")
+    ).toBe("Refresh");
+  });
+
+  it("movePanelToSide places a panel on the top dock and then the bottom dock", () => {
     init();
     register("plugin-a", makeDescriptor("panel-1", "right"));
 
-    const wrapper = document.querySelector('.sidebar-panel-wrapper[data-panel-id="panel-1"]')!;
-    const moveBtn = wrapper.querySelector(".sidebar-move-btn") as HTMLButtonElement;
-
-    // Click to open the 4-way dock picker popover.
-    moveBtn.click();
-
-    const menu = document.querySelector(".sidebar-dock-menu");
-    expect(menu).not.toBeNull();
-
-    const items = Array.from(menu!.querySelectorAll<HTMLButtonElement>(".sidebar-dock-menu-item"));
-    expect(items.map((el) => el.textContent)).toEqual(["Left", "Right", "Top", "Bottom"]);
-
-    // Current side ("right") is highlighted.
-    const activeItem = menu!.querySelector(".sidebar-dock-menu-item.active");
-    expect(activeItem?.getAttribute("data-side")).toBe("right");
-
-    // Click "Top" option to move the panel to #sidebar-top.
-    const topItem = menu!.querySelector<HTMLButtonElement>('[data-side="top"]')!;
-    topItem.click();
-
-    expect(document.querySelector(".sidebar-dock-menu")).toBeNull();
+    movePanelToSide("panel-1", "top");
     const topEl = document.getElementById("sidebar-top")!;
     expect(topEl.style.display).toBe("");
     expect(topEl.querySelector('.sidebar-panel-wrapper[data-panel-id="panel-1"]')).not.toBeNull();
 
-    // Open again and select "Bottom".
-    moveBtn.click();
-    const bottomItem = document.querySelector<HTMLButtonElement>('.sidebar-dock-menu [data-side="bottom"]')!;
-    bottomItem.click();
-
+    movePanelToSide("panel-1", "bottom");
     const bottomEl = document.getElementById("sidebar-bottom")!;
     expect(bottomEl.style.display).toBe("");
     expect(bottomEl.querySelector('.sidebar-panel-wrapper[data-panel-id="panel-1"]')).not.toBeNull();
@@ -1567,7 +1623,7 @@ describe("SidebarManager — icon strip", () => {
 // ── describe: Lock Panel Positions & Workspace Panel-Locations (t-684a) ──────
 
 describe("SidebarManager — Lock Panel Positions & Workspace Panel-Locations (t-684a)", () => {
-  it("when sidebar.locked is true, pointer drag on .sidebar-panel-drag-handle, .sidebar-move-btn, and .sidebar-resize-handle are inert, while .sidebar-accordion-toggle still expands/collapses", () => {
+  it("when sidebar.locked is true, pointer drag on .sidebar-panel-drag-handle and .sidebar-resize-handle are inert, while .sidebar-accordion-toggle still expands/collapses", () => {
     init();
     register("plugin-a", makeDescriptor("panel-1", "right"));
     register("plugin-b", makeDescriptor("panel-2", "right"));
@@ -1597,15 +1653,7 @@ describe("SidebarManager — Lock Panel Positions & Workspace Panel-Locations (t
     expect(rightEl.querySelector('.sidebar-panel-wrapper[data-panel-id="panel-1"]')).not.toBeNull();
     expect(document.getElementById("sidebar-top")!.querySelector('.sidebar-panel-wrapper[data-panel-id="panel-1"]')).toBeNull();
 
-    // 2. Clicking .sidebar-move-btn is inert and disabled.
-    const moveBtn = document.querySelector(
-      '.sidebar-panel-wrapper[data-panel-id="panel-1"] .sidebar-move-btn'
-    ) as HTMLButtonElement;
-    expect(moveBtn.disabled).toBe(true);
-    moveBtn.click();
-    expect(document.querySelector(".sidebar-dock-menu")).toBeNull();
-
-    // 3. Pointer drag on .sidebar-resize-handle is inert.
+    // 2. Pointer drag on .sidebar-resize-handle is inert.
     mockUpdateSettingsInMemory.mockClear();
     const resizeHandle = rightEl.querySelector(".sidebar-resize-handle") as HTMLElement;
     resizeHandle.dispatchEvent(
@@ -1634,12 +1682,10 @@ describe("SidebarManager — Lock Panel Positions & Workspace Panel-Locations (t
     toggleBtn.click();
     expect(contentEl.style.display).toBe("");
 
-    // 5. Unlocking restores drag/move/resize behavior.
+    // Unlocking clears the lock. Dragging the name is how a panel moves.
     togglePanelPositionsLock();
     expect(isPanelPositionsLocked()).toBe(false);
-    expect(moveBtn.disabled).toBe(false);
-    moveBtn.click();
-    expect(document.querySelector(".sidebar-dock-menu")).not.toBeNull();
+    expect(document.querySelector(".sidebar-move-btn")).toBeNull();
   });
 
   it("saving a Workspace Panel-Locations preset captures panelSides and all four slot states; applying that preset after moving panels restores their dock sides, order, open states, and dimensions", () => {

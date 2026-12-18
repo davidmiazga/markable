@@ -49,6 +49,8 @@ export interface GraphNode {
   connectionCount: number;
   /** True for ghost nodes created from broken wiki-links (EC-33). */
   isGhost: boolean;
+  /** True for tag nodes created when the Show tags filter is on. */
+  isTag?: boolean;
   /** D3 simulation: current x position (mutable, set by simulation). */
   x?: number;
   /** D3 simulation: current y position (mutable, set by simulation). */
@@ -522,4 +524,239 @@ export function pruneGhostNodes(_data: GraphData, entries: VaultIndexEntry[]): G
   // since ghost/real status can change for multiple nodes at once.
   // _data is intentionally ignored: the new entries list is the ground truth.
   return buildGraphData(entries);
+}
+
+// ── Local graph, filters, hover neighbors ─────────────────────────────────────
+
+/** Prefix for synthetic tag node ids (`__tag__:project`). */
+export const TAG_NODE_PREFIX = "__tag__:";
+
+/** Vault-wide graph vs one-hop neighborhood of the open note. */
+export type GraphViewMode = "vault" | "local";
+
+/** Display filters applied after the vault/local subgraph is built. */
+export interface GraphFilterOptions {
+  /** When true, remove notes (and ghosts) that have no wiki-link edges. */
+  hideOrphans: boolean;
+  /** When true, add tag nodes linked to notes that carry those tags. */
+  showTags: boolean;
+}
+
+/**
+ * Build the local graph for `centerPath`: the open note plus every note (or
+ * ghost) one wiki-link away in either direction, and the edges among them.
+ *
+ * `depth` is how many hops to keep (1, 2, or 3). The default is 1.
+ * If the center path is not in the vault index and is not reachable as a
+ * ghost, the result is empty.
+ *
+ * @param entries    - Full vault index entries.
+ * @param centerPath - Absolute path of the open note.
+ * @param depth      - Link hops to include. Clamped to 1–3. Default 1.
+ * @returns GraphData limited to the center note and its neighborhood.
+ */
+export function buildLocalGraphData(
+  entries: VaultIndexEntry[],
+  centerPath: string,
+  depth = 1
+): GraphData {
+  const full = buildGraphData(entries);
+  if (!centerPath || full.nodes.length === 0) return { nodes: [], edges: [] };
+
+  const center = full.nodes.find((n) => n.id === centerPath);
+  if (!center) return { nodes: [], edges: [] };
+
+  const hops = Math.max(1, Math.min(3, Math.floor(depth) || 1));
+  const keep = new Set<string>([centerPath]);
+  let frontier = new Set<string>([centerPath]);
+  for (let hop = 0; hop < hops; hop++) {
+    const next = new Set<string>();
+    for (const edge of full.edges) {
+      if (frontier.has(edge.source) && !keep.has(edge.target)) {
+        keep.add(edge.target);
+        next.add(edge.target);
+      }
+      if (frontier.has(edge.target) && !keep.has(edge.source)) {
+        keep.add(edge.source);
+        next.add(edge.source);
+      }
+    }
+    frontier = next;
+    if (frontier.size === 0) break;
+  }
+
+  const nodes = full.nodes
+    .filter((n) => keep.has(n.id))
+    .map((n) => ({ ...n, connectionCount: 0 }));
+  const edges = full.edges.filter(
+    (e) => keep.has(e.source) && keep.has(e.target)
+  );
+
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+  computeConnectionCounts(nodeMap, edges);
+  return { nodes: Array.from(nodeMap.values()), edges: edges.map((e) => ({ ...e })) };
+}
+
+/**
+ * Apply display filters to a note/wiki-link graph.
+ *
+ * Orphans are removed first (notes/ghosts with no wiki-link edges). Tag nodes
+ * are then added for remaining notes when `showTags` is true, matching Obsidian:
+ * tags hang off notes already in view and do not pull in extra notes.
+ *
+ * @param data    - Vault or local GraphData (no tag nodes yet).
+ * @param options - hideOrphans / showTags toggles.
+ * @param entries - Index entries used to read each note's tags.
+ * @returns A new GraphData with filters applied.
+ */
+export function applyGraphFilters(
+  data: GraphData,
+  options: GraphFilterOptions,
+  entries: VaultIndexEntry[]
+): GraphData {
+  let next = data;
+  if (options.hideOrphans) {
+    next = hideOrphanNodes(next);
+  }
+  if (options.showTags) {
+    next = addTagNodes(next, entries);
+  }
+  return next;
+}
+
+/**
+ * Remove notes and ghosts that have no wiki-link edges (connectionCount === 0).
+ * Tag nodes are never present on the input to this helper.
+ *
+ * @param data - GraphData from buildGraphData / buildLocalGraphData.
+ * @returns GraphData without orphan nodes.
+ */
+export function hideOrphanNodes(data: GraphData): GraphData {
+  const keepIds = new Set(
+    data.nodes.filter((n) => n.connectionCount > 0).map((n) => n.id)
+  );
+  const nodes = data.nodes
+    .filter((n) => keepIds.has(n.id))
+    .map((n) => ({ ...n, connectionCount: 0 }));
+  const edges = data.edges.filter(
+    (e) => keepIds.has(e.source) && keepIds.has(e.target)
+  );
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+  computeConnectionCounts(nodeMap, edges);
+  return { nodes: Array.from(nodeMap.values()), edges: edges.map((e) => ({ ...e })) };
+}
+
+/**
+ * Add one node per distinct tag found on notes still in `data`, with an edge
+ * from each tagged note to its tag node. Ghosts and existing tag nodes are
+ * skipped as tag sources.
+ *
+ * @param data    - Current GraphData (notes/ghosts only).
+ * @param entries - Vault index entries supplying the `tags` arrays.
+ * @returns GraphData with tag nodes and note→tag edges appended.
+ */
+export function addTagNodes(data: GraphData, entries: VaultIndexEntry[]): GraphData {
+  const entryByPath = new Map(entries.map((e) => [e.path, e]));
+  const nodeMap = new Map(
+    data.nodes.map((n) => [n.id, { ...n, connectionCount: 0, isTag: n.isTag === true }])
+  );
+  const edges: GraphEdge[] = data.edges.map((e) => ({ ...e }));
+  const edgeKeys = new Set(edges.map((e) => directedKey(e.source, e.target)));
+
+  for (const node of data.nodes) {
+    if (node.isGhost || node.isTag) continue;
+    const entry = entryByPath.get(node.path);
+    if (!entry || entry.tags.length === 0) continue;
+
+    for (const rawTag of entry.tags) {
+      const tag = normalizeTag(rawTag);
+      if (!tag) continue;
+      const tagId = `${TAG_NODE_PREFIX}${tag}`;
+      if (!nodeMap.has(tagId)) {
+        nodeMap.set(tagId, {
+          id: tagId,
+          label: `#${tag}`,
+          path: tagId,
+          connectionCount: 0,
+          isGhost: false,
+          isTag: true,
+        });
+      }
+      const key = directedKey(node.id, tagId);
+      if (!edgeKeys.has(key)) {
+        edges.push({
+          source: node.id,
+          target: tagId,
+          weight: 1,
+          isBidirectional: false,
+          isAmbiguous: false,
+        });
+        edgeKeys.add(key);
+      }
+    }
+  }
+
+  computeConnectionCounts(nodeMap, edges);
+  return { nodes: Array.from(nodeMap.values()), edges };
+}
+
+/**
+ * Return the hovered node id plus every node sharing an edge with it.
+ * Used by the renderer to light the neighborhood and dim the rest.
+ *
+ * @param data   - Current GraphData (string source/target ids).
+ * @param nodeId - Id of the hovered node.
+ * @returns Set of node ids in the highlight group (always includes nodeId).
+ */
+export function getHoverHighlightIds(data: GraphData, nodeId: string): Set<string> {
+  const highlighted = new Set<string>([nodeId]);
+  for (const edge of data.edges) {
+    const source = edgeSourceId(edge);
+    const target = edgeTargetId(edge);
+    if (source === nodeId) highlighted.add(target);
+    if (target === nodeId) highlighted.add(source);
+  }
+  return highlighted;
+}
+
+/**
+ * Build the GraphData the panel should render for the current mode and filters.
+ *
+ * @param entries    - Full vault index.
+ * @param mode       - "vault" or "local".
+ * @param centerPath - Open note path (required for local mode).
+ * @param filters    - Orphan / tag display filters.
+ * @returns Filtered GraphData ready for the D3 renderer.
+ */
+export function buildViewGraphData(
+  entries: VaultIndexEntry[],
+  mode: GraphViewMode,
+  centerPath: string | null,
+  filters: GraphFilterOptions,
+  depth = 1
+): GraphData {
+  const base =
+    mode === "local"
+      ? buildLocalGraphData(entries, centerPath ?? "", depth)
+      : buildGraphData(entries);
+  return applyGraphFilters(base, filters, entries);
+}
+
+/** Strip a leading `#` and lowercase for stable tag node ids. */
+function normalizeTag(raw: string): string {
+  return raw.trim().replace(/^#/, "").toLowerCase();
+}
+
+/** Resolve an edge source that may already be a D3-mutated node object. */
+function edgeSourceId(edge: GraphEdge): string {
+  return typeof edge.source === "string"
+    ? edge.source
+    : (edge.source as unknown as GraphNode).id;
+}
+
+/** Resolve an edge target that may already be a D3-mutated node object. */
+function edgeTargetId(edge: GraphEdge): string {
+  return typeof edge.target === "string"
+    ? edge.target
+    : (edge.target as unknown as GraphNode).id;
 }

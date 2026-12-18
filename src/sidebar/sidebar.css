@@ -230,13 +230,38 @@
 
 .sidebar-panel-header {
   display: flex;
-  flex-direction: row;
-  align-items: center;
+  flex-direction: column;
+  align-items: stretch;
   flex-shrink: 0;
-  height: 32px;
-  padding: 0 8px;
+  padding: 2px 6px 0;
   border-bottom: none;
   cursor: default;
+}
+
+.sidebar-panel-title-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 20px;
+}
+
+.sidebar-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1px;
+  min-height: 20px;
+  margin-top: -1px;
+  padding-left: 20px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s;
+}
+
+.sidebar-panel-header:hover .sidebar-panel-actions,
+.sidebar-panel-header:focus-within .sidebar-panel-actions {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 /* Drag handle wrapping the icon + title — both elements grab the cursor and
@@ -431,8 +456,8 @@
 .sidebar-accordion-toggle::after {
   content: "";
   display: block;
-  width: 6px;
-  height: 6px;
+  width: 7px;
+  height: 7px;
   border-right: 1.5px solid currentColor;
   border-bottom: 1.5px solid currentColor;
   transform: rotate(45deg);          /* ▼ pointing down = expanded */
@@ -444,77 +469,6 @@
 .sidebar-accordion-toggle[aria-expanded="false"]::after {
   transform: rotate(-45deg);
   margin-top: 0;
-}
-
-/* ── Dock position button & 4-way popover menu ───────────────────────────────── */
-
-.sidebar-move-btn {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  background: none;
-  border: none;
-  border-radius: 3px;
-  cursor: pointer;
-  color: var(--text-secondary);
-  padding: 0;
-  font-size: 13px;
-  line-height: 1;
-  transition: background 0.1s, color 0.1s;
-}
-
-.sidebar-move-btn svg {
-  width: 13px;
-  height: 13px;
-  display: block;
-}
-
-.sidebar-move-btn:hover {
-  background: var(--code-bg);
-  color: var(--text-primary);
-}
-
-.sidebar-dock-menu {
-  position: fixed;
-  z-index: 9999;
-  display: flex;
-  flex-direction: column;
-  min-width: 110px;
-  padding: 4px;
-  background: var(--bg-secondary, #252526);
-  border: 1px solid var(--border-color, rgba(128, 128, 128, 0.25));
-  border-radius: 6px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
-  gap: 2px;
-}
-
-.sidebar-dock-menu-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  padding: 5px 10px;
-  background: none;
-  border: none;
-  border-radius: 4px;
-  cursor: pointer;
-  font-family: var(--ui-font);
-  font-size: 12px;
-  color: var(--text-primary, #ccc);
-  text-align: left;
-}
-
-.sidebar-dock-menu-item:hover {
-  background: var(--code-bg, rgba(128, 128, 128, 0.12));
-}
-
-.sidebar-dock-menu-item.active {
-  color: var(--link-color, #0078d4);
-  font-weight: 600;
-  background: color-mix(in srgb, var(--link-color, #0078d4) 14%, transparent);
 }
 
 .sidebar-header-action-btn {
@@ -544,10 +498,36 @@
   color: var(--accent-color);
 }
 
+.sidebar-panel-actions .sidebar-header-action-btn {
+  min-width: 20px;
+  height: 20px;
+  padding: 0;
+  font-size: 16px;
+}
+
+.sidebar-panel-actions .sidebar-header-action-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.sidebar-panel-title-row .sidebar-title-action {
+  width: 20px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0;
+  font-size: 16px;
+}
+
+.sidebar-panel-title-row .sidebar-title-action svg {
+  width: 16px;
+  height: 16px;
+}
+
 /* ── Panel content area ───────────────────────────────────────────────────────── */
 
 .sidebar-panel-content {
   overflow-x: hidden;
+  margin-top: -4px;
 }
 
 /* ── Error placeholder ────────────────────────────────────────────────────────── */
@@ -618,14 +598,6 @@
 .is-panels-locked .sidebar-panel-drag-handle,
 .is-panels-locked .sidebar-panel-drag-handle:active {
   cursor: default;
-}
-
-.is-panels-locked .sidebar-move-btn,
-.sidebar-move-btn:disabled,
-.sidebar-move-btn.is-disabled {
-  opacity: 0.35;
-  cursor: not-allowed;
-  pointer-events: none;
 }
 
 .is-panels-locked .sidebar-resize-handle {

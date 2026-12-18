@@ -22,27 +22,67 @@
   font-family: var(--ui-font);
 }
 
-/* ── Control bar (search + zoom buttons) ───────────────────────────────────── */
+/* ── HUD on the canvas (search, filters, zoom). No Fit button in this view. ─ */
 
-.graph-controls {
+.graph-hud {
+  position: absolute;
+  z-index: 5;
+  display: flex;
+  gap: 4px;
+}
+
+.graph-hud-tools {
+  top: 8px;
+  right: 8px;
+}
+
+.graph-hud-zoom {
+  right: 8px;
+  bottom: 8px;
+  flex-direction: column;
+}
+
+.graph-hud-btn {
+  background: var(--button-bg, var(--bg-secondary));
+  border: 1px solid var(--border-color, rgba(128, 128, 128, 0.25));
+  border-radius: 6px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  cursor: pointer;
+  color: var(--text-color);
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
-  flex-shrink: 0;
-  border-bottom: 1px solid var(--border-color, rgba(128, 128, 128, 0.2));
+  justify-content: center;
+}
+
+.graph-hud-btn:hover,
+.graph-hud-btn.is-active {
+  background: var(--button-hover-bg, var(--bg-tertiary));
+}
+
+.graph-hud-btn svg {
+  display: block;
 }
 
 .graph-search {
-  flex: 1;
+  display: none;
+  position: absolute;
+  z-index: 5;
+  top: 8px;
+  left: 8px;
+  right: 76px;
   background: var(--input-bg, var(--bg-secondary));
   border: 1px solid var(--input-border, var(--border-color));
-  border-radius: 4px;
-  padding: 4px 8px;
+  border-radius: 6px;
+  padding: 6px 8px;
   font-family: var(--ui-font);
   font-size: 12px;
   color: var(--text-color);
-  min-width: 0;
+}
+
+.graph-search.is-open {
+  display: block;
 }
 
 .graph-search:focus {
@@ -50,29 +90,81 @@
   border-color: var(--accent-color);
 }
 
-.graph-zoom-controls {
-  display: flex;
-  gap: 2px;
-  flex-shrink: 0;
+.graph-filter-menu {
+  display: none;
+  position: absolute;
+  z-index: 6;
+  top: 42px;
+  right: 8px;
+  width: 168px;
+  padding: 8px;
+  background: var(--menu-bg, var(--bg-secondary));
+  border: 1px solid var(--border-color, rgba(128, 128, 128, 0.25));
+  border-radius: 8px;
+  box-shadow: 0 2px 8px var(--shadow-color, rgba(0, 0, 0, 0.12));
 }
 
-.graph-zoom-controls button {
-  background: var(--button-bg, var(--bg-secondary));
+.graph-filter-menu.is-open {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.graph-mode-toggle {
+  display: flex;
   border: 1px solid var(--border-color, rgba(128, 128, 128, 0.2));
-  border-radius: 3px;
-  width: 24px;
-  height: 24px;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.graph-mode-btn {
+  flex: 1;
+  background: transparent;
+  border: none;
+  padding: 4px 6px;
+  font-family: var(--ui-font);
+  font-size: 11px;
+  color: var(--muted-text, var(--text-muted));
   cursor: pointer;
-  font-size: 14px;
+}
+
+.graph-mode-btn.is-active {
+  background: var(--button-hover-bg, var(--bg-tertiary));
+  color: var(--text-color);
+  font-weight: 600;
+}
+
+.graph-depth {
   display: flex;
   align-items: center;
-  justify-content: center;
-  color: var(--text-color);
-  padding: 0;
+  gap: 6px;
+  font-family: var(--ui-font);
+  font-size: 11px;
+  color: var(--muted-text, var(--text-muted));
 }
 
-.graph-zoom-controls button:hover {
-  background: var(--button-hover-bg, var(--bg-tertiary));
+.graph-depth[hidden] {
+  display: none;
+}
+
+.graph-depth input {
+  flex: 1;
+  min-width: 0;
+}
+
+.graph-filter-menu label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--ui-font);
+  font-size: 11px;
+  color: var(--text-color);
+  cursor: pointer;
+  user-select: none;
+}
+
+.graph-filter-menu input[type="checkbox"] {
+  margin: 0;
 }
 
 /* ── Main graph container ───────────────────────────────────────────────────── */
@@ -108,11 +200,28 @@
   transition: opacity 0.15s ease;
 }
 
+.graph-node-tag {
+  cursor: default;
+}
+
 /* Selected ring: added/removed by the click handler. */
 .node-selected {
   stroke: var(--accent-color) !important;
   stroke-width: 2.5px !important;
   stroke-dasharray: none !important;
+}
+
+/* Hover neighborhood: lit node + linked notes; everything else dims. */
+.graph-node-dimmed,
+.graph-edge-dimmed,
+.graph-label-dimmed {
+  opacity: 0.15;
+}
+
+.graph-node-lit,
+.graph-edge-lit,
+.graph-label-lit {
+  opacity: 1;
 }
 
 /* Edge lines: pointer-events: none so hover targets the node, not its edge. */
@@ -127,8 +236,21 @@
   font-family: var(--ui-font);
   fill: var(--text-color);
   pointer-events: none;
+  opacity: 0;
   transition: opacity 0.15s ease;
   user-select: none;
+}
+
+.graph-labels-visible .graph-label {
+  opacity: 0.92;
+}
+
+.graph-labels-visible .graph-label-dimmed {
+  opacity: 0.15;
+}
+
+.graph-label-lit {
+  opacity: 1;
 }
 
 /* ── Tooltip ───────────────────────────────────────────────────────────────── */
@@ -165,12 +287,13 @@
 /* ── Empty and loading states ───────────────────────────────────────────────── */
 
 /*
- * All three overlay states share the same full-panel centering rules.
+ * Overlay states share the same full-panel centering rules.
  * They are shown/hidden by toggling style.display from the plugin JS.
  */
 .graph-loading,
 .graph-empty,
-.graph-empty-vault {
+.graph-empty-vault,
+.graph-empty-local {
   position: absolute;
   inset: 0;
   display: flex;
@@ -185,4 +308,23 @@
   line-height: 1.6;
   gap: 8px;
   pointer-events: none;
+}
+
+.graph-no-connections {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+  text-align: center;
+  background: none;
+  border: none;
+  padding: 0;
+  font-family: var(--ui-font);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted-text, var(--text-muted));
+  pointer-events: none;
+  white-space: normal;
+  z-index: 4;
 }
