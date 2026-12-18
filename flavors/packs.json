@@ -30,7 +30,8 @@
         "diagrams",
         "math",
         "focus-mode",
-        "typewriter-mode"
+        "typewriter-mode",
+        "agent-access"
       ],
       "defaultOff": [
         "templates",
@@ -38,7 +39,8 @@
         "diagrams",
         "math",
         "focus-mode",
-        "typewriter-mode"
+        "typewriter-mode",
+        "agent-access"
       ]
     },
     "pkm": {

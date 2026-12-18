@@ -140,6 +140,21 @@ describe("first-run defaults", () => {
     expect(pluginDefaultEnabled("backlinks", pkmManifest)).toBe(true);
   });
 
+  it("keeps Agent access off on first run for every flavor", () => {
+    for (const manifest of [
+      markableManifest,
+      remarkableManifest,
+      pkmManifest,
+      projectManifest,
+      diaryManifest,
+      quicknoteManifest,
+      bookManifest,
+    ]) {
+      expect(resolveFlavorFirstRunPlugins(manifest)).not.toContain("agent-access");
+      expect(pluginDefaultEnabled("agent-access", manifest)).toBe(false);
+    }
+  });
+
   it("turns PKM pack plugins on for Markable PKM", () => {
     expect(pluginDefaultEnabled("file-browser", pkmManifest)).toBe(true);
     expect(pluginDefaultEnabled("templates", pkmManifest)).toBe(false);

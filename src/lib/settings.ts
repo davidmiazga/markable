@@ -457,6 +457,53 @@ export interface ThemeSettings {
    * means no extra rules. Optional so older settings.json files remain valid.
    */
   cssOverrides?: string;
+  /**
+   * Graph style name. `vault` is the graph's current look; other names are
+   * saved for a later graph card and do not change the graph yet. Empty is
+   * stored as `vault`. loadSettings fills it for older settings files.
+   */
+  graphStyle?: string;
+}
+
+/** Graph style name for the graph's current look. */
+export const DEFAULT_GRAPH_STYLE = "vault";
+
+/** Trimmed graph style name. Empty, blank, or non-string becomes `vault`. */
+export function normalizeGraphStyle(name: unknown): string {
+  if (typeof name !== "string") return DEFAULT_GRAPH_STYLE;
+  const trimmed = name.trim();
+  return trimmed === "" ? DEFAULT_GRAPH_STYLE : trimmed;
+}
+
+/**
+ * The theme fields an outside agent may change (docs/agent-customization.md).
+ * The Agent access server sends all three after it patches settings.json.
+ */
+export interface AgentThemeFields {
+  active?: string;
+  cssOverrides?: string;
+  graphStyle?: string;
+}
+
+/**
+ * Copy the agent fields onto `theme`. Every other theme field is kept.
+ * A blank `active` is ignored. The graph style is normalized.
+ */
+export function mergeAgentThemeFields(
+  theme: ThemeSettings,
+  fields: AgentThemeFields,
+): ThemeSettings {
+  const next: ThemeSettings = { ...theme };
+  if (typeof fields.active === "string" && fields.active.trim() !== "") {
+    next.active = fields.active.trim();
+  }
+  if (typeof fields.cssOverrides === "string") {
+    next.cssOverrides = fields.cssOverrides;
+  }
+  if (fields.graphStyle !== undefined) {
+    next.graphStyle = normalizeGraphStyle(fields.graphStyle);
+  }
+  return next;
 }
 
 /** DOM id for the user CSS-overrides <style> element. */
@@ -545,6 +592,7 @@ export const DEFAULT_SETTINGS: MarkableSettings = {
     fallback: "default-dark",
     cssOverrideBasics: emptyCssOverrideBasics(),
     cssOverrides: "",
+    graphStyle: DEFAULT_GRAPH_STYLE,
   },
   recentFiles: [],
   /** FR-8.1: null means use default position (upper-right, below title bar). */
@@ -699,12 +747,19 @@ export async function loadSettings(): Promise<MarkableSettings> {
     // productLine is classified from the raw disk value, not the merge —
     // DEFAULT_SETTINGS.productLine is "markable" and must not re-stamp
     // existing Application Support data.
+    //
+    // theme.graphStyle is filled after the merge: a saved theme object
+    // replaces the default one, and older files have no graph style.
     const diskLine = result.value.productLine;
     const productLine = resolveProductLine(diskLine, settingsFileWasPresent);
-    currentSettings = {
+    const merged: MarkableSettings = {
       ...structuredClone(DEFAULT_SETTINGS),
       ...result.value,
       productLine,
+    };
+    currentSettings = {
+      ...merged,
+      theme: { ...merged.theme, graphStyle: normalizeGraphStyle(merged.theme?.graphStyle) },
     };
     if (diskLine !== productLine && settingsWritable) {
       const saved = await saveSettings(currentSettings);
@@ -753,6 +808,16 @@ export function updateSettingsInMemory(
   updater: (current: MarkableSettings) => MarkableSettings
 ): void {
   currentSettings = updater(currentSettings);
+}
+
+/**
+ * Merge agent theme fields into the in-memory settings and save the whole
+ * object. The Agent access server already patched settings.json; saving here
+ * keeps a later save of the in-memory copy from dropping that change.
+ */
+export async function saveAgentThemeFields(fields: AgentThemeFields): Promise<ThemeSettings> {
+  await updateSettings((s) => ({ ...s, theme: mergeAgentThemeFields(s.theme, fields) }));
+  return currentSettings.theme;
 }
 
 // --- Editor settings ---

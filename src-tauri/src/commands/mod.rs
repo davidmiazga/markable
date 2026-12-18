@@ -3,6 +3,7 @@
 //! Each submodule exports commands that are registered via
 //! the `tauri::generate_handler![]` macro in main.rs.
 
+pub mod agent_access;
 pub mod daily_note;
 pub mod dialogs;
 pub mod file_ops;
@@ -18,6 +19,7 @@ pub mod settings;
 pub mod themes;
 pub mod vault;
 
+pub use agent_access::{agent_access_start, agent_access_stop, AgentAccessState};
 pub use daily_note::{check_paths_exist, create_daily_note};
 pub use dialogs::{
     open_asset_dialog, open_file_dialog, open_folder_dialog, save_file_dialog, save_html_dialog,

@@ -444,4 +444,25 @@ window.__booted = true;
     const markable = scope.markable as { getVaultIndex: () => BridgeIndex };
     expect(markable.getVaultIndex().entries[0]?.path).toBe("notes/hello.md");
   });
+
+  it("gives HTML notes read-only window.markable: no write, chat, or terminal", async () => {
+    const { host } = createHost("<!doctype html><html><head></head><body></body></html>");
+    const frame = await mountFrame(host);
+    const bootstrap =
+      (frame.getAttribute("srcdoc") ?? "").match(/<script>([\s\S]*?)<\/script>/)?.[1] ?? "";
+    const scope: Record<string, unknown> = {
+      document: { addEventListener() { /* click wiring is not under test */ } },
+      addEventListener() { /* host messages are not under test */ },
+      parent: { postMessage() { /* no parent in this probe */ } },
+      localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    };
+    scope.window = scope;
+    new Function("scope", `with (scope) {\n${bootstrap}\n}`)(scope);
+
+    expect(Object.keys(scope.markable as object).sort()).toEqual([
+      "getNote",
+      "getVaultIndex",
+      "onVaultChange",
+    ]);
+  });
 });

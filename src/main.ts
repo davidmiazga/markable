@@ -80,8 +80,10 @@ import {
   getCurrentSettings,
   saveSettingsDebounced,
   removeRecentFile,
+  saveAgentThemeFields,
   EDITOR_CONSTRAINTS,
 } from "./lib/settings";
+import type { AgentThemeFields } from "./lib/settings";
 import { createSettingsPanel, toggleSettingsPanel, initAppearanceCallbacks } from "./settings/settings-panel";
 import { mountTrashFooter } from "./lib/trash-footer";
 import { charsBefore, openMergeComposer, openSplitComposer } from "./lib/note-composer";
@@ -273,6 +275,21 @@ function reapplyCssOverrides(): void {
   // active theme (bundled data-theme, System, High Contrast, or custom CSS).
   const theme = getCurrentSettings().theme;
   applyCssOverrides(theme.cssOverrideBasics, theme.cssOverrides);
+}
+
+/**
+ * The Agent access server already wrote these fields to settings.json. Merge
+ * them into the in-memory settings so the next app save keeps them, then
+ * restyle through the usual theme path.
+ */
+async function applyAgentThemeChange(fields: AgentThemeFields): Promise<void> {
+  const previous = getCurrentSettings().theme.active;
+  const theme = await saveAgentThemeFields(fields);
+  if (theme.active !== previous) {
+    await setTheme(theme.active, false);
+  } else {
+    reapplyCssOverrides();
+  }
 }
 
 async function setTheme(themeName: string, persist = true): Promise<void> {
@@ -1836,6 +1853,11 @@ async function initApp() {
     } else {
       handleAction(action);
     }
+  });
+
+  // Emitted by the Agent access server after an agent changes theme settings.
+  await listen<{ theme?: AgentThemeFields }>("agent-settings-changed", (event) => {
+    if (event.payload?.theme) void applyAgentThemeChange(event.payload.theme);
   });
 
   // Drag & drop: open .md / .txt files dropped onto the window.
