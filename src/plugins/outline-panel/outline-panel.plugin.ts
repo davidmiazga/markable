@@ -484,7 +484,7 @@ const OUTLINE_CONTENT_CSS = `
   cursor: pointer;
   user-select: none;
   color: var(--text-secondary, #888);
-  opacity: 0.55;
+  opacity: 0.08; /* about 15% of the previous 0.55 */
   transform: rotate(90deg); /* expanded → pointing down */
   transform-origin: center center;
   transition: transform 0.6s ease, opacity 0.15s ease;
@@ -494,12 +494,14 @@ const OUTLINE_CONTENT_CSS = `
   margin-right: 6px; /* margin keeps spacing outside the transform box */
 }
 
+.cm-line:hover .outline-fold-glyph,
 .cm-content .outline-fold-glyph:hover {
   opacity: 1;
   color: var(--text-primary, #ccc);
 }
 
 .cm-content .outline-fold-glyph.is-collapsed {
+  opacity: 0.55;
   transform: rotate(0deg); /* collapsed → pointing right */
 }
 `;

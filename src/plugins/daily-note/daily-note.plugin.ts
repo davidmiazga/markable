@@ -1133,6 +1133,39 @@ function openIso(iso: string): void {
   if (parsed) void openDailyNote(parsed);
 }
 
+/** Previous month, Today, and next month, centered under the view buttons. */
+function mountMonthNav(parent: HTMLElement): void {
+  const row = document.createElement("div");
+  row.className = "dn-cal-nav";
+
+  const prev = document.createElement("button");
+  prev.type = "button";
+  prev.className = "dn-cal-nav-btn";
+  prev.textContent = "‹";
+  prev.title = "Previous Month";
+  prev.setAttribute("aria-label", "Previous Month");
+  prev.addEventListener("click", () => navigateMonth(-1));
+
+  const today = document.createElement("button");
+  today.type = "button";
+  today.className = "dn-cal-nav-btn dn-cal-nav-today";
+  today.textContent = "Today";
+  today.title = "Go to today";
+  today.setAttribute("aria-label", "Go to today");
+  today.addEventListener("click", () => navigateToToday());
+
+  const next = document.createElement("button");
+  next.type = "button";
+  next.className = "dn-cal-nav-btn";
+  next.textContent = "›";
+  next.title = "Next Month";
+  next.setAttribute("aria-label", "Next Month");
+  next.addEventListener("click", () => navigateMonth(1));
+
+  row.append(prev, today, next);
+  parent.appendChild(row);
+}
+
 function renderHeatmapPanel(container: HTMLElement): void {
   const root = document.createElement("div");
   root.className = "dn-cal-root";
@@ -1265,6 +1298,7 @@ function renderCalendarPanel(container: HTMLElement): void {
   const root = document.createElement("div");
   root.className = "dn-cal-root";
   mountViewBar(root, "month", showMonth, showHeatmap, openDiaryDashboard);
+  mountMonthNav(root);
 
   // ── Month/year header ─────────────────────────────────────────────────────
   const header = document.createElement("div");
@@ -1696,11 +1730,8 @@ function updateSelectedCell(): void {
 /**
  * Register the calendar sidebar panel via `_api.registerSidebarPanel()`.
  *
- * The header actions (previous month, today, next month) are rendered by the
- * sidebar infrastructure using the `headerActions` descriptor field.
- *
- * The panel is registered on the right sidebar by default. The user can move it
- * to the left via the sidebar's move button (⇄).
+ * Month navigation sits in the panel, under the Month / Heatmap / Dashboard
+ * buttons. The panel is registered on the right sidebar by default.
  */
 function registerSidebarPanel(): void {
   const descriptor: SidebarPanelDescriptor = {
@@ -1708,23 +1739,6 @@ function registerSidebarPanel(): void {
     title: "Calendar",
     side: "right",
     defaultWidth: 240,
-    headerActions: [
-      {
-        icon: "‹",
-        title: "Previous Month",
-        onClick: () => navigateMonth(-1),
-      },
-      {
-        icon: "Today",
-        title: "Go to today",
-        onClick: () => navigateToToday(),
-      },
-      {
-        icon: "›",
-        title: "Next Month",
-        onClick: () => navigateMonth(1),
-      },
-    ],
     render(container: HTMLElement): void {
       _calContainer = container;
       renderCalendarPanel(container);
@@ -1852,7 +1866,7 @@ function injectCSS(): void {
     .dn-cal-root {
       display: flex;
       flex-direction: column;
-      padding: 4px 8px 8px;
+      padding: 12px 8px 8px;
       font-family: var(--ui-font, system-ui, sans-serif);
       font-size: 12px;
       color: var(--text-color, inherit);
@@ -1864,8 +1878,7 @@ function injectCSS(): void {
       display: flex;
       align-items: center;
       justify-content: center;
-      min-height: 28px;
-      padding: 4px 0;
+      padding: 2px 0 4px;
     }
     .dn-cal-month-title {
       font-size: 13px;
@@ -1977,7 +1990,32 @@ function injectCSS(): void {
     .dn-cal-views {
       display: flex;
       gap: 4px;
-      padding: 0 0 8px;
+      padding: 0;
+    }
+    .dn-cal-nav {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      margin: 4px 0 2px;
+    }
+    .dn-cal-nav-btn {
+      border: none;
+      background: transparent;
+      color: var(--text-secondary, #aaa);
+      font-family: var(--ui-font, system-ui, sans-serif);
+      font-size: 13px;
+      line-height: 1;
+      padding: 2px 8px;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    .dn-cal-nav-today {
+      min-width: 72px;
+    }
+    .dn-cal-nav-btn:hover {
+      background: var(--hover-bg, rgba(128,128,128,0.14));
+      color: var(--text-color, inherit);
     }
     .dn-cal-view {
       border: 1px solid var(--border-color, rgba(255,255,255,0.12));

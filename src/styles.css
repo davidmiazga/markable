@@ -456,6 +456,23 @@ body.no-open-tabs .cm-gutters {
   font-weight: bold;
 }
 
+/* Open fold arrows sit at about 15% of their old strength. The line under
+   the pointer brings the arrow forward. A closed section stays readable. */
+#editor .cm-content .outline-fold-glyph {
+  opacity: 0.08;
+}
+#editor .cm-line:hover .outline-fold-glyph,
+#editor .cm-content .outline-fold-glyph:hover {
+  opacity: 1;
+}
+#editor .cm-content .outline-fold-glyph.is-collapsed {
+  opacity: 0.55;
+}
+#editor .cm-line:hover .outline-fold-glyph.is-collapsed,
+#editor .cm-content .outline-fold-glyph.is-collapsed:hover {
+  opacity: 1;
+}
+
 #editor:not(.preview-mode) .cm-link {
   color: var(--link-color);
   text-decoration: underline;
