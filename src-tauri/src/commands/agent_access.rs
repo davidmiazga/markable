@@ -5,7 +5,11 @@
 //! with `agent_access_stop`. App setup never starts it. It listens on
 //! 127.0.0.1 only, on a port the OS picks, and writes that port and a per-run
 //! token to `agent-access.json` in the app data folder. Every request must
-//! carry the token. It holds no model and no API key.
+//! carry the token. The server holds no model and no API key.
+//!
+//! The plugin's Chat talks to the AI the person chose, with the key and model
+//! from the plugin's settings file, through `agent_connection_check` and
+//! `agent_chat_ask` (see "Chat with the person's AI" below).
 //!
 //! Routes (JSON in, `{ ok, result | error }` out):
 //!   GET  /v1/status          — identifies a Markable agent server
@@ -15,11 +19,12 @@
 //!   POST /v1/read_settings   — theme.active, theme.cssOverrides, theme.graphStyle
 //!   POST /v1/write_settings  — patch those three; every other settings field is kept
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -926,6 +931,470 @@ pub fn stop_on_exit(app: &tauri::AppHandle) {
     }
 }
 
+// ─── Chat with the person's AI ────────────────────────────────────────────────
+//
+// Chat sends the transcript to the AI the person chose, with the key and model
+// stored in `plugins/agent-access/settings.json`. The request goes through
+// `curl`, which reads its whole config (key included) from stdin, so the key
+// never shows in the process list.
+
+const CHAT_SYSTEM_PROMPT: &str =
+    "You are a helpful assistant chatting inside Markable, a Markdown notes app. Answer in plain text.";
+const CHECK_PROMPT: &str = "Reply with the single word pong.";
+const CLAUDE_MAX_TOKENS: u32 = 4096;
+const CONNECT_TIMEOUT_SECS: u32 = 10;
+const REPLY_TIMEOUT_SECS: u32 = 120;
+const CURL_TIMED_OUT: i32 = 28;
+
+/// Result of Check: `message` is the plain line the settings page shows.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentConnectionCheck {
+    pub ok: bool,
+    pub message: String,
+}
+
+/// One transcript entry sent to the AI. `role` is `user` or `assistant`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ChatTurn {
+    pub role: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Provider {
+    OpenRouter,
+    Claude,
+    OpenAi,
+    Gemini,
+    OpenCode,
+    Local,
+}
+
+impl Provider {
+    fn parse(id: &str) -> Provider {
+        match id.trim() {
+            "claude" => Provider::Claude,
+            "openai" => Provider::OpenAi,
+            "gemini" => Provider::Gemini,
+            "opencode" => Provider::OpenCode,
+            "local" => Provider::Local,
+            _ => Provider::OpenRouter,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Provider::OpenRouter => "OpenRouter",
+            Provider::Claude => "Anthropic/Claude",
+            Provider::OpenAi => "OpenAI/ChatGPT",
+            Provider::Gemini => "Google/Gemini",
+            Provider::OpenCode => "OpenCode",
+            Provider::Local => "Local",
+        }
+    }
+
+    fn default_address(self) -> &'static str {
+        match self {
+            Provider::OpenRouter => "https://openrouter.ai/api/v1",
+            Provider::Claude => "https://api.anthropic.com/v1",
+            Provider::OpenAi => "https://api.openai.com/v1",
+            Provider::Gemini => "https://generativelanguage.googleapis.com/v1beta",
+            Provider::OpenCode => "https://opencode.ai/inference/openai/v1",
+            Provider::Local => "http://127.0.0.1:11434/v1",
+        }
+    }
+
+    fn needs_key(self) -> bool {
+        self != Provider::Local
+    }
+
+    /// The service a pasted key belongs to, judged by its prefix.
+    fn of_key(key: &str) -> Option<Provider> {
+        if key.starts_with("sk-or-") {
+            Some(Provider::OpenRouter)
+        } else if key.starts_with("sk-ant-") {
+            Some(Provider::Claude)
+        } else if key.starts_with("oc_sk_") {
+            Some(Provider::OpenCode)
+        } else if key.starts_with("AIza") || key.starts_with("AQ.") {
+            Some(Provider::Gemini)
+        } else if key.starts_with("sk-") {
+            Some(Provider::OpenAi)
+        } else {
+            None
+        }
+    }
+}
+
+/// Keys carry no whitespace or quotes; pasting often adds both.
+fn clean_key(value: &str) -> String {
+    value
+        .chars()
+        .filter(|c| !c.is_whitespace() && !c.is_control() && *c != '"' && *c != '\'')
+        .collect()
+}
+
+/// The four facts Chat needs, as stored in the plugin's settings file.
+#[derive(Debug, Clone)]
+struct Connection {
+    provider: Provider,
+    address: String,
+    key: String,
+    model: String,
+}
+
+impl Connection {
+    fn new(provider: &str, address: &str, key: &str, model: &str) -> Connection {
+        let provider = Provider::parse(provider);
+        let address = address.trim().trim_end_matches('/');
+        Connection {
+            provider,
+            address: if address.is_empty() {
+                provider.default_address().to_string()
+            } else {
+                address.to_string()
+            },
+            key: if provider.needs_key() {
+                clean_key(key)
+            } else {
+                String::new()
+            },
+            model: model.trim().to_string(),
+        }
+    }
+
+    /// The first missing or wrong fact, in plain words, before any call.
+    fn problem(&self) -> Option<String> {
+        let label = self.provider.label();
+        if self.provider.needs_key() {
+            if self.key.is_empty() {
+                return Some(format!("Paste your {label} key."));
+            }
+            if let Some(other) = Provider::of_key(&self.key) {
+                if other != self.provider {
+                    let other_label = other.label();
+                    let article = if other_label.chars().next().is_some_and(|c| {
+                        matches!(c.to_ascii_uppercase(), 'A' | 'E' | 'I' | 'O' | 'U')
+                    }) {
+                        "an"
+                    } else {
+                        "a"
+                    };
+                    return Some(format!(
+                        "This looks like {article} {other_label} key. You chose {label}."
+                    ));
+                }
+            }
+        }
+        if self.model.is_empty() {
+            return Some("Enter a model name.".to_string());
+        }
+        None
+    }
+
+    /// URL, headers, and JSON body for one chat call.
+    fn request(&self, turns: &[ChatTurn]) -> (String, Vec<String>, String) {
+        let messages: Vec<Value> = turns
+            .iter()
+            .filter(|t| (t.role == "user" || t.role == "assistant") && !t.content.trim().is_empty())
+            .map(|t| json!({ "role": t.role, "content": t.content }))
+            .collect();
+        let mut headers = vec!["Content-Type: application/json".to_string()];
+        if self.provider == Provider::Claude {
+            headers.push(format!("x-api-key: {}", self.key));
+            headers.push("anthropic-version: 2023-06-01".to_string());
+            let body = json!({
+                "model": self.model,
+                "max_tokens": CLAUDE_MAX_TOKENS,
+                "system": CHAT_SYSTEM_PROMPT,
+                "messages": messages,
+            });
+            return (
+                format!("{}/messages", self.address),
+                headers,
+                body.to_string(),
+            );
+        }
+        if self.provider == Provider::Gemini {
+            headers.push(format!("x-goog-api-key: {}", self.key));
+            let contents: Vec<Value> = turns
+                .iter()
+                .filter(|t| {
+                    (t.role == "user" || t.role == "assistant") && !t.content.trim().is_empty()
+                })
+                .map(|t| {
+                    json!({
+                        "role": if t.role == "assistant" { "model" } else { "user" },
+                        "parts": [{ "text": t.content }],
+                    })
+                })
+                .collect();
+            let body = json!({
+                "systemInstruction": { "parts": [{ "text": CHAT_SYSTEM_PROMPT }] },
+                "contents": contents,
+            });
+            return (
+                format!("{}/models/{}:generateContent", self.address, self.model),
+                headers,
+                body.to_string(),
+            );
+        }
+        if !self.key.is_empty() {
+            headers.push(format!("Authorization: Bearer {}", self.key));
+        }
+        if self.provider == Provider::OpenRouter {
+            headers.push("X-Title: Markable".to_string());
+        }
+        let mut all = vec![json!({ "role": "system", "content": CHAT_SYSTEM_PROMPT })];
+        all.extend(messages);
+        let body = json!({ "model": self.model, "messages": all });
+        (
+            format!("{}/chat/completions", self.address),
+            headers,
+            body.to_string(),
+        )
+    }
+
+    /// Plain line for a call that came back with a non-2xx status.
+    fn refusal(&self, status: u16, payload: &str) -> String {
+        let label = self.provider.label();
+        let detail = service_error_text(payload);
+        let lower = detail.to_lowercase();
+        match status {
+            401 | 403
+                if self.provider == Provider::OpenCode
+                    && (lower.contains("free") || lower.contains("subscription")) =>
+            {
+                format!(
+                    "{label} only allows paid models or a Go subscription from Markable. Choose a paid model, then click Check again."
+                )
+            }
+            400 | 401 | 403
+                if lower.contains("api key")
+                    || lower.contains("api_key")
+                    || lower.contains("invalid authentication") =>
+            {
+                format!("{label} did not accept this key. Copy the whole key and paste it again.")
+            }
+            401 | 403 => {
+                format!("{label} did not accept this key. Copy the whole key and paste it again.")
+            }
+            402 => format!(
+                "{label} says the account has no credit left. Add credit, then click Check again."
+            ),
+            429 => {
+                format!("{label} is limiting requests right now. Wait a minute, then try again.")
+            }
+            400 | 404 if lower.contains("model") => format!(
+                "{label} does not offer the model \"{}\". Check the model name.",
+                self.model
+            ),
+            404 => format!(
+                "Nothing at {} answers chat requests. Check the address in the settings file.",
+                self.address
+            ),
+            500..=599 => format!("{label} is having trouble right now. Try again later."),
+            _ if detail.is_empty() => format!("{label} refused the request (status {status})."),
+            _ => format!("{label} refused the request: {detail}"),
+        }
+    }
+
+    /// Plain line for a call that never got an answer.
+    fn unreachable(&self, failure: CurlFailure) -> String {
+        let label = self.provider.label();
+        match failure {
+            CurlFailure::Missing => {
+                "Markable needs curl to reach the AI, and curl is not installed.".to_string()
+            }
+            CurlFailure::TimedOut => format!("{label} did not answer in time. Try again."),
+            CurlFailure::Unreadable => format!("The answer from {label} was not readable."),
+            CurlFailure::Unreachable if self.provider == Provider::Local => format!(
+                "Nothing answered at {}. Start the local AI app, then click Check again.",
+                self.address
+            ),
+            CurlFailure::Unreachable => {
+                format!("Markable could not reach {label}. Check the internet connection.")
+            }
+        }
+    }
+}
+
+fn service_error_text(payload: &str) -> String {
+    let Ok(value) = serde_json::from_str::<Value>(payload) else {
+        return payload.trim().chars().take(180).collect();
+    };
+    value
+        .pointer("/error/message")
+        .or_else(|| value.get("error"))
+        .or_else(|| value.get("message"))
+        .map(|v| {
+            v.as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| v.to_string())
+        })
+        .unwrap_or_default()
+}
+
+fn reply_text(provider: Provider, payload: &str) -> Option<String> {
+    let value: Value = serde_json::from_str(payload).ok()?;
+    let parts = if provider == Provider::Claude {
+        value.get("content")?.clone()
+    } else if provider == Provider::Gemini {
+        value.pointer("/candidates/0/content/parts")?.clone()
+    } else {
+        value.pointer("/choices/0/message/content")?.clone()
+    };
+    let text = match parts {
+        Value::String(text) => text,
+        Value::Array(parts) => parts
+            .iter()
+            .filter_map(|part| part.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join(""),
+        _ => return None,
+    };
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_string())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CurlFailure {
+    Missing,
+    Unreachable,
+    TimedOut,
+    Unreadable,
+}
+
+/// A curl config value: quoted, with `\` and `"` escaped and line breaks
+/// written as escapes so one value stays on one line.
+fn curl_quote(value: &str) -> String {
+    let escaped = value
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r")
+        .replace('\t', "\\t");
+    format!("\"{escaped}\"")
+}
+
+fn curl_config(url: &str, headers: &[String], body: &str) -> String {
+    let mut config = format!("url = {}\n", curl_quote(url));
+    for header in headers {
+        config.push_str(&format!("header = {}\n", curl_quote(header)));
+    }
+    config.push_str(&format!("data-binary = {}\n", curl_quote(body)));
+    config.push_str("silent\nshow-error\n");
+    config.push_str(&format!("connect-timeout = {CONNECT_TIMEOUT_SECS}\n"));
+    config.push_str(&format!("max-time = {REPLY_TIMEOUT_SECS}\n"));
+    config.push_str(&format!("write-out = {}\n", curl_quote("\n%{http_code}")));
+    config
+}
+
+/// Run curl with `config` on stdin; returns the HTTP status and body.
+fn run_curl(config: &str) -> Result<(u16, String), CurlFailure> {
+    let mut child = Command::new("curl")
+        .args(["-q", "--config", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| CurlFailure::Missing)?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(config.as_bytes())
+            .map_err(|_| CurlFailure::Unreachable)?;
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|_| CurlFailure::Unreachable)?;
+    match output.status.code() {
+        Some(0) => {}
+        Some(CURL_TIMED_OUT) => return Err(CurlFailure::TimedOut),
+        _ => return Err(CurlFailure::Unreachable),
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let (payload, code) = text.rsplit_once('\n').ok_or(CurlFailure::Unreadable)?;
+    let status = code
+        .trim()
+        .parse::<u16>()
+        .map_err(|_| CurlFailure::Unreadable)?;
+    Ok((status, payload.to_string()))
+}
+
+/// One chat call. `Err` is the plain line to show the person.
+fn ask(connection: &Connection, turns: &[ChatTurn]) -> Result<String, String> {
+    if let Some(problem) = connection.problem() {
+        return Err(problem);
+    }
+    let (url, headers, body) = connection.request(turns);
+    let (status, payload) = run_curl(&curl_config(&url, &headers, &body))
+        .map_err(|failure| connection.unreachable(failure))?;
+    if !(200..300).contains(&status) {
+        return Err(connection.refusal(status, &payload));
+    }
+    reply_text(connection.provider, &payload).ok_or_else(|| {
+        format!(
+            "{} answered, but the reply was empty.",
+            connection.provider.label()
+        )
+    })
+}
+
+async fn ask_off_thread(connection: Connection, turns: Vec<ChatTurn>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || ask(&connection, &turns))
+        .await
+        .map_err(|_| "The chat call stopped unexpectedly.".to_string())?
+}
+
+/// Path of the Agent access settings file, for Show settings file.
+#[tauri::command]
+pub fn agent_settings_file(app: tauri::AppHandle) -> Result<String, String> {
+    let path = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Could not find the app data folder: {e}"))?
+        .join("plugins")
+        .join("agent-access")
+        .join("settings.json");
+    Ok(path_text(&path))
+}
+
+/// Check the AI, key, and model with one real call.
+#[tauri::command]
+pub async fn agent_connection_check(
+    provider: String,
+    address: String,
+    api_key: String,
+    model: String,
+) -> Result<AgentConnectionCheck, String> {
+    let connection = Connection::new(&provider, &address, &api_key, &model);
+    let turns = vec![ChatTurn {
+        role: "user".to_string(),
+        content: CHECK_PROMPT.to_string(),
+    }];
+    Ok(match ask_off_thread(connection, turns).await {
+        Ok(_) => AgentConnectionCheck {
+            ok: true,
+            message: "Connected. Chat is ready.".to_string(),
+        },
+        Err(message) => AgentConnectionCheck { ok: false, message },
+    })
+}
+
+/// Send the Chat transcript to the AI and return its reply.
+#[tauri::command]
+pub async fn agent_chat_ask(
+    provider: String,
+    address: String,
+    api_key: String,
+    model: String,
+    messages: Vec<ChatTurn>,
+) -> Result<String, String> {
+    let connection = Connection::new(&provider, &address, &api_key, &model);
+    ask_off_thread(connection, messages).await
+}
+
 // ─── Tests ────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -1444,5 +1913,242 @@ mod tests {
         assert_eq!(entries[0]["outboundLinks"], json!(["b"]));
         assert_eq!(body["result"]["htmlNotes"][0]["name"], "board.html");
         server.stop();
+    }
+
+    // ── Chat with the person's AI ────────────────────────────────────────────
+
+    use std::sync::mpsc;
+
+    fn user(text: &str) -> ChatTurn {
+        ChatTurn {
+            role: "user".to_string(),
+            content: text.to_string(),
+        }
+    }
+
+    /// Answer one HTTP request with `status` and `body`; the receiver gets
+    /// the raw request text.
+    fn fake_ai(status: u16, body: &str) -> (String, mpsc::Receiver<String>) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = format!(
+            "http://127.0.0.1:{}/v1",
+            listener.local_addr().unwrap().port()
+        );
+        let body = body.to_string();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut buf = [0u8; 4096];
+            loop {
+                let n = stream.read(&mut buf).unwrap();
+                request.extend_from_slice(&buf[..n]);
+                let text = String::from_utf8_lossy(&request).to_string();
+                if let Some((head, rest)) = text.split_once("\r\n\r\n") {
+                    let length = head
+                        .lines()
+                        .find_map(|l| {
+                            l.to_lowercase()
+                                .strip_prefix("content-length:")
+                                .map(|v| v.trim().to_string())
+                        })
+                        .and_then(|v| v.parse::<usize>().ok())
+                        .unwrap_or(0);
+                    if rest.len() >= length {
+                        let _ = tx.send(text);
+                        break;
+                    }
+                }
+                if n == 0 {
+                    break;
+                }
+            }
+            let response = format!(
+                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(response.as_bytes());
+        });
+        (address, rx)
+    }
+
+    fn received(rx: &mpsc::Receiver<String>) -> String {
+        rx.recv_timeout(Duration::from_secs(5)).expect("no request")
+    }
+
+    #[test]
+    fn key_loses_spaces_and_quotes_and_local_ignores_it() {
+        assert_eq!(clean_key("  \"sk-or-abc\"\n"), "sk-or-abc");
+        assert_eq!(clean_key("'sk-ant- 123'"), "sk-ant-123");
+        let local = Connection::new("local", "", "sk-or-abc", "llama3.2");
+        assert_eq!(local.key, "");
+        assert_eq!(local.address, "http://127.0.0.1:11434/v1");
+        assert_eq!(local.problem(), None);
+    }
+
+    #[test]
+    fn check_names_the_missing_or_wrong_fact() {
+        let missing = Connection::new("openai", "", "  ", "gpt-6-luna");
+        assert_eq!(missing.problem().unwrap(), "Paste your OpenAI/ChatGPT key.");
+
+        let other = Connection::new("openrouter", "", "sk-ant-xyz", "openrouter/free");
+        assert_eq!(
+            other.problem().unwrap(),
+            "This looks like an Anthropic/Claude key. You chose OpenRouter."
+        );
+
+        let gemini_as_openai = Connection::new("openai", "", "AQ.xyz", "gpt-6-luna");
+        assert_eq!(
+            gemini_as_openai.problem().unwrap(),
+            "This looks like a Google/Gemini key. You chose OpenAI/ChatGPT."
+        );
+
+        let no_model = Connection::new("claude", "", "sk-ant-xyz", " ");
+        assert_eq!(no_model.problem().unwrap(), "Enter a model name.");
+
+        let fine = Connection::new("claude", "", "sk-ant-xyz", "claude-haiku-5-5");
+        assert_eq!(fine.problem(), None);
+    }
+
+    #[test]
+    fn refusals_are_plain_lines() {
+        let c = Connection::new("openai", "", "sk-x", "gpt-x");
+        assert!(c
+            .refusal(401, "{}")
+            .starts_with("OpenAI/ChatGPT did not accept this key."));
+        assert_eq!(
+            c.refusal(
+                404,
+                r#"{"error":{"message":"The model `gpt-x` does not exist"}}"#
+            ),
+            "OpenAI/ChatGPT does not offer the model \"gpt-x\". Check the model name."
+        );
+        assert!(c.refusal(402, "{}").contains("no credit"));
+        assert!(c
+            .refusal(404, "not here")
+            .starts_with("Nothing at https://api.openai.com/v1"));
+        assert_eq!(
+            c.refusal(418, r#"{"error":"teapot"}"#),
+            "OpenAI/ChatGPT refused the request: teapot"
+        );
+        let gemini = Connection::new("gemini", "", "AQ.x", "gemini-3.8-flash");
+        assert!(gemini
+            .refusal(
+                400,
+                r#"{"error":{"message":"API key not valid. Please pass a valid API key."}}"#
+            )
+            .starts_with("Google/Gemini did not accept this key."));
+        let opencode = Connection::new("opencode", "", "oc_sk_x", "opencode/free");
+        assert!(opencode
+            .refusal(
+                403,
+                r#"{"error":{"message":"Free-tier models are only available from OpenCode"}}"#
+            )
+            .contains("paid models or a Go subscription"));
+    }
+
+    #[test]
+    fn curl_config_keeps_each_value_on_one_quoted_line() {
+        let config = curl_config(
+            "http://x/v1",
+            &["Authorization: Bearer k\"1".to_string()],
+            "{\"a\":\"b\\nc\"}",
+        );
+        assert!(config.contains("header = \"Authorization: Bearer k\\\"1\"\n"));
+        assert!(config.contains("data-binary = \"{\\\"a\\\":\\\"b\\\\nc\\\"}\"\n"));
+        assert!(config.contains("write-out = \"\\n%{http_code}\"\n"));
+    }
+
+    #[test]
+    fn openai_style_call_sends_key_and_transcript_and_reads_reply() {
+        let (address, rx) = fake_ai(200, r#"{"choices":[{"message":{"content":" Hi there "}}]}"#);
+        let c = Connection::new("openai", &address, "sk-test-1", "gpt-6-luna");
+        let turns = vec![
+            user("hello"),
+            ChatTurn {
+                role: "assistant".to_string(),
+                content: "hey".to_string(),
+            },
+            user("say \"hi\"\nplease"),
+        ];
+        assert_eq!(ask(&c, &turns).unwrap(), "Hi there");
+
+        let request = received(&rx);
+        assert!(request.starts_with("POST /v1/chat/completions "));
+        assert!(request.contains("Authorization: Bearer sk-test-1"));
+        let body: Value = serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(body["model"], "gpt-6-luna");
+        assert_eq!(body["messages"][0]["role"], "system");
+        assert_eq!(body["messages"][3]["content"], "say \"hi\"\nplease");
+    }
+
+    #[test]
+    fn claude_call_uses_messages_route_and_its_key_header() {
+        let (address, rx) = fake_ai(200, r#"{"content":[{"type":"text","text":"pong"}]}"#);
+        let c = Connection::new("claude", &address, "sk-ant-test", "claude-haiku-5-5");
+        assert_eq!(ask(&c, &[user(CHECK_PROMPT)]).unwrap(), "pong");
+
+        let request = received(&rx);
+        assert!(request.starts_with("POST /v1/messages "));
+        assert!(request.contains("x-api-key: sk-ant-test"));
+        assert!(!request.contains("Authorization"));
+    }
+
+    #[test]
+    fn gemini_call_uses_generate_content_and_its_key_header() {
+        let (address, rx) = fake_ai(
+            200,
+            r#"{"candidates":[{"content":{"parts":[{"text":"pong"}]}}]}"#,
+        );
+        let c = Connection::new("gemini", &address, "AQ.test", "gemini-3.8-flash");
+        assert_eq!(ask(&c, &[user(CHECK_PROMPT)]).unwrap(), "pong");
+
+        let request = received(&rx);
+        assert!(request.starts_with("POST /v1/models/gemini-3.8-flash:generateContent "));
+        assert!(request.contains("x-goog-api-key: AQ.test"));
+        assert!(!request.contains("Authorization"));
+        let body: Value = serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(body["contents"][0]["role"], "user");
+        assert_eq!(body["contents"][0]["parts"][0]["text"], CHECK_PROMPT);
+    }
+
+    #[test]
+    fn opencode_call_uses_openai_style_and_its_key() {
+        let (address, rx) = fake_ai(200, r#"{"choices":[{"message":{"content":"pong"}}]}"#);
+        let c = Connection::new("opencode", &address, "oc_sk_test", "glm-5.3");
+        assert_eq!(ask(&c, &[user(CHECK_PROMPT)]).unwrap(), "pong");
+
+        let request = received(&rx);
+        assert!(request.starts_with("POST /v1/chat/completions "));
+        assert!(request.contains("Authorization: Bearer oc_sk_test"));
+        let body: Value = serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(body["model"], "glm-5.3");
+    }
+
+    #[test]
+    fn rejected_key_comes_back_as_a_plain_line() {
+        let (address, _rx) = fake_ai(401, r#"{"error":{"message":"Invalid API key"}}"#);
+        let c = Connection::new("openrouter", &address, "sk-or-bad", "openrouter/free");
+        assert_eq!(
+            ask(&c, &[user("hi")]).unwrap_err(),
+            "OpenRouter did not accept this key. Copy the whole key and paste it again."
+        );
+    }
+
+    #[test]
+    fn local_ai_that_is_not_running_says_so() {
+        let port = TcpListener::bind(("127.0.0.1", 0))
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let address = format!("http://127.0.0.1:{port}/v1");
+        let c = Connection::new("local", &address, "", "llama3.2");
+        assert_eq!(
+            ask(&c, &[user("hi")]).unwrap_err(),
+            format!(
+                "Nothing answered at {address}. Start the local AI app, then click Check again."
+            )
+        );
     }
 }

@@ -1603,6 +1603,112 @@ describe("SidebarManager — icon strip", () => {
     expect(contentArea.style.display).toBe("none");
   });
 
+  describe("top and bottom trays", () => {
+    function injectSidebarCss(): void {
+      const style = document.createElement("style");
+      style.textContent = SIDEBAR_ICON_STATE_CSS;
+      document.head.appendChild(style);
+    }
+
+    it("left and right sidebars keep a visible icon strip", () => {
+      init();
+      register("plugin-a", makeDescriptor("panel-l", "left"));
+      register("plugin-b", makeDescriptor("panel-r", "right"));
+      injectSidebarCss();
+
+      for (const side of ["left", "right"]) {
+        const strip = document.querySelector<HTMLElement>(`#sidebar-${side} .sidebar-icon-strip`);
+        expect(strip).not.toBeNull();
+        expect(getComputedStyle(strip!).display).not.toBe("none");
+      }
+    });
+
+    it("a panel on the top tray has no visible icon strip", () => {
+      init();
+      register("plugin-a", { ...makeDescriptor("panel-1"), side: "top" as const });
+      injectSidebarCss();
+
+      const strip = document.querySelector<HTMLElement>("#sidebar-top .sidebar-icon-strip");
+      expect(strip === null || getComputedStyle(strip).display === "none").toBe(true);
+    });
+
+    it("Chat on the bottom tray shows the panel and no icon strip", () => {
+      mockGetCurrentSettings.mockReturnValue({
+        sidebar: {
+          bottom: { open: true, activeTabId: "chat", height: 200, panels: {} },
+        },
+      });
+      init();
+      register("chat-plugin", { ...makeDescriptor("chat", "right", { title: "Chat" }), side: "bottom" as const });
+      restoreFromSettings();
+      injectSidebarCss();
+
+      const strip = document.querySelector<HTMLElement>("#sidebar-bottom .sidebar-icon-strip");
+      expect(strip === null || getComputedStyle(strip).display === "none").toBe(true);
+
+      const wrapper = document.querySelector<HTMLElement>('#sidebar-bottom .sidebar-panel-wrapper[data-panel-id="chat"]')!;
+      const contentArea = document.querySelector<HTMLElement>("#sidebar-bottom .sidebar-content-area")!;
+      expect(wrapper).not.toBeNull();
+      expect(wrapper.classList.contains("is-iconized")).toBe(false);
+      expect(wrapper.style.display).not.toBe("none");
+      expect(contentArea.style.display).not.toBe("none");
+      expect(document.getElementById("sidebar-bottom")!.style.display).not.toBe("none");
+    });
+
+    it.each(["top", "bottom"] as const)(
+      "a panel restored onto the %s tray is shown even if saved as iconized",
+      (side) => {
+        mockGetCurrentSettings.mockReturnValue({
+          sidebar: {
+            [side]: {
+              open: true,
+              activeTabId: "panel-1",
+              height: 200,
+              panels: { "panel-1": { accordionExpanded: true, iconized: true } },
+            },
+          },
+        });
+        init();
+        register("plugin-a", { ...makeDescriptor("panel-1"), side });
+        restoreFromSettings();
+
+        const wrapper = document.querySelector<HTMLElement>(`#sidebar-${side} .sidebar-panel-wrapper`)!;
+        const contentArea = document.querySelector<HTMLElement>(`#sidebar-${side} .sidebar-content-area`)!;
+        expect(wrapper.classList.contains("is-iconized")).toBe(false);
+        expect(wrapper.style.display).not.toBe("none");
+        expect(contentArea.style.display).not.toBe("none");
+      },
+    );
+
+    it("an iconized panel moved onto the bottom tray is shown", () => {
+      init();
+      register("plugin-a", makeDescriptor("panel-1", "right"));
+      document.querySelector<HTMLButtonElement>(".sidebar-icon-btn")!.click();
+      const wrapper = document.querySelector<HTMLElement>('.sidebar-panel-wrapper[data-panel-id="panel-1"]')!;
+      expect(wrapper.classList.contains("is-iconized")).toBe(true);
+
+      movePanelToSide("panel-1", "bottom");
+
+      expect(wrapper.closest("#sidebar-bottom")).not.toBeNull();
+      expect(wrapper.classList.contains("is-iconized")).toBe(false);
+      expect(wrapper.style.display).not.toBe("none");
+      expect(document.querySelector<HTMLElement>("#sidebar-bottom .sidebar-content-area")!.style.display).not.toBe("none");
+    });
+
+    it("iconizeNonPinnedOrToggle on the bottom tray toggles the tray instead of iconizing", () => {
+      init();
+      register("plugin-a", { ...makeDescriptor("panel-1"), side: "bottom" as const });
+      const slot = document.getElementById("sidebar-bottom")!;
+      slot.style.display = "";
+
+      iconizeNonPinnedOrToggle("bottom");
+
+      const wrapper = document.querySelector<HTMLElement>('.sidebar-panel-wrapper[data-panel-id="panel-1"]')!;
+      expect(wrapper.classList.contains("is-iconized")).toBe(false);
+      expect(slot.style.display).toBe("none");
+    });
+  });
+
   it("panel wrapper is inside .sidebar-content-area, not directly in the slot root", () => {
     init();
     register("plugin-a", makeDescriptor("panel-1", "right"));
