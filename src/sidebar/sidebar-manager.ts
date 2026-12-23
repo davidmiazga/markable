@@ -533,6 +533,12 @@ function _moveWrapperToSlot(
     newRuntime.iconStripEl.appendChild(panel.iconBtnEl);
   }
 
+  if (!_sideHasIconStrip(newSide)) {
+    panel.wrapperEl.classList.remove("is-iconized");
+    panel.wrapperEl.style.display = "";
+    panel.iconBtnEl?.classList.add("is-active");
+  }
+
   newRuntime.panelIds.push(panelId);
   _reconcileTabBar(newSide);
 }
@@ -837,7 +843,7 @@ export function applyPanelLocationPreset(name: string): boolean {
       const expanded = pState?.accordionExpanded ?? true;
       _setAccordionState(id, expanded, /* persist= */ false);
 
-      const iconized = pState?.iconized ?? false;
+      const iconized = _sideHasIconStrip(side) && (pState?.iconized ?? false);
       p.wrapperEl.classList.toggle("is-iconized", iconized);
       p.wrapperEl.style.display = iconized ? "none" : "";
       p.iconBtnEl?.classList.toggle("is-active", !iconized);
@@ -1766,12 +1772,17 @@ function _handlePinToggle(panelId: string): void {
   }));
 }
 
+/** Only the left and right sidebars have a visible icon strip. */
+function _sideHasIconStrip(side: DockSide): boolean {
+  return side === "left" || side === "right";
+}
+
 function _restoreIconizedFromSettings(panelId: string, side: DockSide): void {
   const panel = registeredPanels.get(panelId);
   if (!panel) return;
 
   const panelState = getCurrentSettings().sidebar?.[side]?.panels?.[panelId];
-  const iconized = panelState?.iconized ?? false;
+  const iconized = _sideHasIconStrip(side) && (panelState?.iconized ?? false);
   const pinned = panelState?.pinned ?? false;
 
   if (iconized) {
@@ -1793,7 +1804,7 @@ function _restoreIconizedFromSettings(panelId: string, side: DockSide): void {
 export function iconizeNonPinnedOrToggle(side: DockSide): void {
   const runtime = slotRuntime[side];
 
-  if (!runtime.el || runtime.panelIds.length === 0) {
+  if (!runtime.el || runtime.panelIds.length === 0 || !_sideHasIconStrip(side)) {
     toggleSide(side);
     return;
   }

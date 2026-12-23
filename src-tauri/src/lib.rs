@@ -23,10 +23,11 @@ fn set_window_alpha<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>, alpha: 
 fn set_window_alpha<R: tauri::Runtime>(_window: &tauri::WebviewWindow<R>, _alpha: f64) {}
 
 pub use commands::{
-    agent_access_start, agent_access_stop, build_vault_index, check_paths_exist,
-    compose_merge_notes, compose_split_note, copy_core_plugins, copy_default_themes,
-    create_daily_note, create_directory, create_file, create_vault, delete_directory, delete_file,
-    delete_vault, ensure_directory, find_tag_page, get_app_data_dir, get_exif_data, get_home_dir,
+    agent_access_start, agent_access_stop, agent_chat_ask, agent_connection_check,
+    agent_settings_file, build_vault_index, check_paths_exist, compose_merge_notes,
+    compose_split_note, copy_core_plugins, copy_default_themes, create_daily_note,
+    create_directory, create_file, create_vault, delete_directory, delete_file, delete_vault,
+    ensure_directory, find_tag_page, get_app_data_dir, get_exif_data, get_home_dir,
     get_image_dimensions, get_settings, get_vault_index, list_core_plugins, list_md_files,
     list_preset_files, list_recovered_notes, list_themes, list_user_plugins, list_vault_files,
     merge_vault_property, move_file, open_asset_dialog, open_external_url, open_file_dialog,
@@ -576,7 +577,10 @@ pub fn run() {
             restore_recovered_note,
             stat_file,
             agent_access_start,
-            agent_access_stop
+            agent_access_stop,
+            agent_connection_check,
+            agent_chat_ask,
+            agent_settings_file
         ])
         .on_window_event(|window, event| {
             // Hide-on-close: intercept the close request and hide the window

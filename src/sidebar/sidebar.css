@@ -108,6 +108,12 @@
   order: 1;
 }
 
+/* Top and bottom trays show their panels directly, with no icon column. */
+#sidebar-top .sidebar-icon-strip,
+#sidebar-bottom .sidebar-icon-strip {
+  display: none;
+}
+
 /* Panel icon buttons: hidden at rest, shown on hover or when expanded */
 .sidebar-icon-strip .sidebar-icon-btn {
   opacity: 0;

@@ -19,7 +19,10 @@ pub mod settings;
 pub mod themes;
 pub mod vault;
 
-pub use agent_access::{agent_access_start, agent_access_stop, AgentAccessState};
+pub use agent_access::{
+    agent_access_start, agent_access_stop, agent_chat_ask, agent_connection_check,
+    agent_settings_file, AgentAccessState,
+};
 pub use daily_note::{check_paths_exist, create_daily_note};
 pub use dialogs::{
     open_asset_dialog, open_file_dialog, open_folder_dialog, save_file_dialog, save_html_dialog,
