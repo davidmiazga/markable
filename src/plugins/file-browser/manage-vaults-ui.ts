@@ -31,15 +31,57 @@ import { invoke } from "@tauri-apps/api/core";
 import type { VaultEntry } from "../../lib/vault-types";
 import type { PathValidationResult } from "../../lib/vault-types";
 import { buildButton } from "../../settings/settings-fields";
-import {
-  createVault,
-  updateVault,
-  deleteVault,
-  getAllVaults,
-  getActiveVault,
-  getVaultIndex,
-} from "../../lib/vault-manager";
 import { checkVaultsForOverlap } from "../../lib/vault-utils";
+import type { VaultIndex } from "../../lib/vault-types";
+
+/**
+ * Read vault operations from the app's vault manager.
+ *
+ * This file is bundled into the File Browser IIFE. A direct import of
+ * vault-manager would ship a second copy that replaces
+ * `window.__MARKABLE_VAULT_MANAGER__` with an empty instance, and the file
+ * browser would show "Create your first vault" even when a vault is open.
+ */
+function vaultApi(): {
+  createVault: typeof import("../../lib/vault-manager").createVault;
+  updateVault: typeof import("../../lib/vault-manager").updateVault;
+  deleteVault: typeof import("../../lib/vault-manager").deleteVault;
+  getAllVaults: typeof import("../../lib/vault-manager").getAllVaults;
+  getActiveVault: typeof import("../../lib/vault-manager").getActiveVault;
+  getVaultIndex: typeof import("../../lib/vault-manager").getVaultIndex;
+} {
+  return (window as any).__MARKABLE_VAULT_MANAGER__ ?? {};
+}
+
+function createVault(
+  ...args: Parameters<typeof import("../../lib/vault-manager").createVault>
+): ReturnType<typeof import("../../lib/vault-manager").createVault> {
+  return vaultApi().createVault(...args);
+}
+
+function updateVault(
+  ...args: Parameters<typeof import("../../lib/vault-manager").updateVault>
+): ReturnType<typeof import("../../lib/vault-manager").updateVault> {
+  return vaultApi().updateVault(...args);
+}
+
+function deleteVault(
+  ...args: Parameters<typeof import("../../lib/vault-manager").deleteVault>
+): ReturnType<typeof import("../../lib/vault-manager").deleteVault> {
+  return vaultApi().deleteVault(...args);
+}
+
+function getAllVaults(): VaultEntry[] {
+  return vaultApi().getAllVaults?.() ?? [];
+}
+
+function getActiveVault(): VaultEntry | null {
+  return vaultApi().getActiveVault?.() ?? null;
+}
+
+function getVaultIndex(): VaultIndex | null {
+  return vaultApi().getVaultIndex?.() ?? null;
+}
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
