@@ -9,6 +9,8 @@
  *
  * Named npm scripts: `npm run dev:markable` / `bundle:markable` (and the
  * other flavor ids). `just bundle markable` is the same as bundle:markable.
+ * `build --bundles app` makes this OS's app: `.app` on macOS, `.deb` and
+ * `.AppImage` on Linux (scripts/bundle-targets.mjs).
  * `npm run tauri dev` still uses src-tauri/tauri.conf.json (com.markable.app).
  */
 
@@ -16,6 +18,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { mainBinaryName, resolveBundleArgs } from "./bundle-targets.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const argv = process.argv.slice(2);
@@ -37,7 +40,7 @@ if (command.length === 0) {
   command = ["dev"];
 }
 
-const tauriCommand = [];
+let tauriCommand = [];
 const appArgs = [];
 let passToApp = false;
 const opensFolder = command[0] === "dev";
@@ -52,6 +55,14 @@ for (const arg of command) {
     continue;
   }
   tauriCommand.push(arg);
+}
+if (tauriCommand[0] === "build") {
+  try {
+    tauriCommand = resolveBundleArgs(tauriCommand);
+  } catch (err) {
+    console.error(`[tauri-flavor] ${err instanceof Error ? err.message : err}`);
+    process.exit(1);
+  }
 }
 
 const flavorPath = flavorFile(flavorId);
@@ -98,6 +109,8 @@ const merge = {
     ],
   },
 };
+const binaryName = mainBinaryName(flavorId);
+if (binaryName) merge.mainBinaryName = binaryName;
 
 console.log(`[tauri-flavor] ${flavorId} → ${identifier} (${productName}) icons ${iconDir}`);
 

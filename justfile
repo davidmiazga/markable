@@ -85,9 +85,14 @@ book *ARGS:
 icons:
     node scripts/build-app-icons.mjs
 
-# Local unsigned .app for one flavor: just bundle markable
+# Local unsigned app for one flavor: .app on Mac, .deb and .AppImage on Linux
+# Output: src-tauri/target/release/bundle/
 bundle FLAVOR:
     node scripts/tauri-flavor.mjs {{FLAVOR}} build --bundles app
+
+# Checks for the bundle command, the Linux window, and the bundle Action.
+test-bundle:
+    node --test scripts/bundle-targets.test.mjs
 
 sm-export *ARGS:
     {{sm}} export "$@"

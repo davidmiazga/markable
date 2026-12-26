@@ -9,9 +9,13 @@ const LETTER_HEIGHT: f64 = 792.0;
 /// 0.75 inch, so the text is not against the paper edge.
 const LETTER_MARGIN: f64 = 54.0;
 
-use std::cell::RefCell;
 use std::ffi::c_void;
+
+#[cfg(target_os = "macos")]
+use std::cell::RefCell;
+#[cfg(target_os = "macos")]
 use std::rc::Rc;
+#[cfg(target_os = "macos")]
 use std::time::{Duration, Instant};
 
 #[cfg(target_os = "macos")]
@@ -352,7 +356,13 @@ pub async fn render_html_pdf(app: tauri::AppHandle, html: String) -> Result<Vec<
         app.get_webview_window("main")
     };
     app.run_on_main_thread(move || {
+        #[cfg(target_os = "macos")]
         let host = window.as_ref().and_then(|w| w.ns_window().ok());
+        #[cfg(not(target_os = "macos"))]
+        let host: Option<*mut c_void> = {
+            let _ = &window;
+            None
+        };
         let result = render_html_to_pdf(&html, host);
         let _ = tx.send(result);
     })
