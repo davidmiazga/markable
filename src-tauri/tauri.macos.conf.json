@@ -1,0 +1,21 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Markable",
+        "width": 800,
+        "height": 600,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "visible": false,
+        "backgroundColor": [30, 30, 30, 255],
+        "trafficLightPosition": {
+          "x": 20,
+          "y": 18
+        }
+      }
+    ]
+  }
+}

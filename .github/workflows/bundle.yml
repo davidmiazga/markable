@@ -1,0 +1,71 @@
+name: Bundle apps
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  bundle:
+    name: ${{ matrix.flavor }} on ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        flavor: [markable, project]
+        platform: [macos, ubuntu]
+        include:
+          - platform: macos
+            runner: macos-latest
+          - platform: ubuntu
+            runner: ubuntu-22.04
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux build libraries
+        if: matrix.platform == 'ubuntu'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf file xdg-utils
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: ${{ matrix.flavor }}
+
+      - uses: extractions/setup-just@v2
+
+      - run: npm ci
+
+      - name: Bundle
+        run: just bundle ${{ matrix.flavor }}
+
+      - name: Collect the app
+        id: collect
+        shell: bash
+        run: |
+          name=$(node -p "JSON.parse(require('fs').readFileSync('flavors/${{ matrix.flavor }}.json', 'utf8')).productName")
+          bundle=src-tauri/target/release/bundle
+          mkdir -p out
+          if [ "${{ matrix.platform }}" = macos ]; then
+            tar -czf "out/$name-macos.tar.gz" -C "$bundle/macos" "$name.app"
+          else
+            cp "$bundle"/deb/*.deb out/
+            tar -czf "out/$name-linux-appimage.tar.gz" -C "$bundle/appimage" $(cd "$bundle/appimage" && ls *.AppImage)
+          fi
+          ls -l out
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.collect.outputs.name }}-${{ matrix.platform == 'macos' && 'macos' || 'linux' }}
+          path: out/*
+          if-no-files-found: error
