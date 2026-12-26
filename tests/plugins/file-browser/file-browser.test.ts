@@ -1395,6 +1395,175 @@ describe("watch_vault and unwatch_vault lifecycle", () => {
     plugin.onDisable(api as any);
   });
 
+  it("onEnable subscribes to vault-file-changed through the Tauri event API", async () => {
+    const vault = makeVault();
+    setupVaultManager(vault, makeVaultIndex(["/notes/a.md"]));
+
+    const invokeMock = vi.fn().mockResolvedValue(undefined);
+    const listenMock = vi.fn().mockResolvedValue(() => {});
+    (window as any).__TAURI_INTERNALS__ = { invoke: invokeMock };
+    (window as any).__TAURI__ = { event: { listen: listenMock } };
+
+    const api = makeMockApi();
+    plugin.onEnable(api as any);
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(listenMock).toHaveBeenCalledWith("vault-file-changed", expect.any(Function));
+
+    plugin.onDisable(api as any);
+  });
+
+  it("starts watching when the vault becomes active after enable", async () => {
+    setupVaultManager(null, null);
+    const vaultManager = (window as any).__MARKABLE_VAULT_MANAGER__;
+
+    const invokeMock = vi.fn().mockResolvedValue(undefined);
+    (window as any).__TAURI_INTERNALS__ = { invoke: invokeMock };
+    (window as any).__TAURI__ = { event: { listen: vi.fn().mockResolvedValue(() => {}) } };
+
+    const api = makeMockApi();
+    plugin.onEnable(api as any);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(invokeMock).not.toHaveBeenCalledWith("watch_vault", expect.anything());
+
+    const vault = makeVault();
+    vaultManager.getActiveVault = vi.fn(() => vault);
+    vaultManager.getVaultIndex = vi.fn(() => makeVaultIndex(["/notes/a.md"]));
+    vaultManager._emitVaultChanged(vault);
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(invokeMock).toHaveBeenCalledWith("watch_vault", expect.objectContaining({
+      vaultId: vault.id,
+    }));
+
+    plugin.onDisable(api as any);
+  });
+
+  /** Enable the plugin on `vault` with a drawn panel and a live event listener. */
+  async function enableWatching(vault: VaultEntry, paths: string[]) {
+    const state = { vault: vault as VaultEntry | null, index: makeVaultIndex(paths) };
+    setupVaultManager(vault, state.index);
+    const vm = (window as any).__MARKABLE_VAULT_MANAGER__;
+    vm.getActiveVault = vi.fn(() => state.vault);
+    vm.getVaultIndex = vi.fn(() => state.index);
+    vm.reloadVaultIndex = vi.fn(async () => vm._emitVaultChanged(state.vault));
+
+    const invokeMock = vi.fn().mockResolvedValue([]);
+    const unlisten = vi.fn();
+    let emit: (payload: unknown) => void = () => {};
+    const listenMock = vi.fn(async (_name: string, cb: (e: unknown) => void) => {
+      emit = (payload) => cb({ payload });
+      return unlisten;
+    });
+    (window as any).__TAURI_INTERNALS__ = { invoke: invokeMock };
+    (window as any).__TAURI__ = { event: { listen: listenMock } };
+
+    const api = makeMockApi();
+    plugin.onEnable(api as any);
+    const container = makeContainer();
+    (api.registerSidebarPanel as any).mock.calls[0][0].render(container);
+    await settle(20);
+    const calls = (cmd: string) =>
+      invokeMock.mock.calls.filter((c) => c[0] === cmd).map((c) => c[1].vaultId);
+    return { api, vm, state, container, calls, listenMock, unlisten, emit: (p: unknown) => emit(p) };
+  }
+
+  const settle = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  afterEach(() => { delete (window as any).__TAURI__; });
+
+  it("a file and a folder added on disk appear in the tree", async () => {
+    const vault = makeVault();
+    const t = await enableWatching(vault, []);
+    expect(t.container.querySelector(".file-browser-empty")).not.toBeNull();
+
+    t.state.index = { ...makeVaultIndex(["/notes/new.md"]), directories: ["/notes/Folder"] };
+    t.emit({ vaultId: vault.id, eventType: "created", path: "/notes/new.md" });
+    await settle(350);
+
+    expect(t.vm.reloadVaultIndex).toHaveBeenCalledTimes(1);
+    expect(t.container.querySelector('[data-path="/notes/new.md"]')).not.toBeNull();
+    expect(t.container.querySelector('[data-path="/notes/Folder"]')).not.toBeNull();
+    expect(t.container.querySelector(".file-browser-empty")).toBeNull();
+    plugin.onDisable(t.api as any);
+  });
+
+  it("keeps one watcher and one listener across reloads", async () => {
+    const vault = makeVault();
+    const t = await enableWatching(vault, ["/notes/a.md"]);
+    await t.vm.reloadVaultIndex();
+    await t.vm.reloadVaultIndex();
+    await settle(20);
+
+    expect(t.calls("watch_vault")).toEqual([vault.id]);
+    expect(t.calls("unwatch_vault")).toEqual([]);
+    expect(t.listenMock).toHaveBeenCalledTimes(1);
+    plugin.onDisable(t.api as any);
+  });
+
+  it("switching vaults moves the watcher, and unmounting stops it", async () => {
+    const t = await enableWatching(makeVault({ id: "vault-a" }), ["/notes/a.md"]);
+
+    t.state.vault = makeVault({ id: "vault-b", rootPaths: ["/other"] });
+    t.vm._emitVaultChanged(t.state.vault);
+    await settle(20);
+    expect(t.calls("unwatch_vault")).toEqual(["vault-a"]);
+    expect(t.calls("watch_vault")).toEqual(["vault-a", "vault-b"]);
+
+    t.state.vault = null;
+    t.vm._emitVaultChanged(null);
+    await settle(20);
+    expect(t.calls("unwatch_vault")).toEqual(["vault-a", "vault-b"]);
+    expect(t.unlisten).toHaveBeenCalledTimes(1);
+    plugin.onDisable(t.api as any);
+  });
+
+  it("disabling right after enabling leaves nothing listening", async () => {
+    setupVaultManager(makeVault(), makeVaultIndex([]));
+    const unlisten = vi.fn();
+    (window as any).__TAURI__ = { event: { listen: vi.fn(async () => unlisten) } };
+    const api = makeMockApi();
+    plugin.onEnable(api as any);
+    plugin.onDisable(api as any);
+    await settle(20);
+    const listens = (window as any).__TAURI__.event.listen.mock.calls.length;
+    expect(unlisten).toHaveBeenCalledTimes(listens);
+  });
+
+  it("a disk change keeps the search box and the selected folder", async () => {
+    const vault = makeVault();
+    const t = await enableWatching(vault, ["/notes/a.md"]);
+    _testing.setSearchQuery("a");
+    _testing.setSelectedFolderPath("/notes/sub");
+    const box = t.container.querySelector(".file-browser-search");
+
+    t.emit({ vaultId: vault.id, eventType: "modified", path: "/notes/a.md" });
+    await settle(350);
+
+    expect(t.vm.reloadVaultIndex).toHaveBeenCalledTimes(1);
+    expect(t.container.querySelector(".file-browser-search")).toBe(box);
+    expect(_testing.getSelectedFolderPath()).toBe("/notes/sub");
+    plugin.onDisable(t.api as any);
+  });
+
+  it("a disk change waits for a rename in progress, then shows the new file", async () => {
+    const vault = makeVault();
+    const t = await enableWatching(vault, ["/notes/a.md"]);
+    const row = t.container.querySelector<HTMLElement>('[data-path="/notes/a.md"]')!;
+    startInlineRename(row, "/notes/a.md", vault.id);
+    const input = t.container.querySelector<HTMLInputElement>(".tree-node-rename-input")!;
+
+    t.state.index = makeVaultIndex(["/notes/a.md", "/notes/b.md"]);
+    t.emit({ vaultId: vault.id, eventType: "created", path: "/notes/b.md" });
+    await settle(350);
+    expect(t.container.contains(input)).toBe(true);
+
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await settle(350);
+    expect(t.container.querySelector('[data-path="/notes/b.md"]')).not.toBeNull();
+    plugin.onDisable(t.api as any);
+  });
+
   it("onDisable calls unwatch_vault", async () => {
     const vault = makeVault();
     setupVaultManager(vault, makeVaultIndex(["/notes/a.md"]));

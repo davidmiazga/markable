@@ -988,6 +988,21 @@ let _fsUnlisten: (() => void) | null = null;
 /** Debounce timer for FS watcher events — fires after 300ms of silence. */
 let _fsDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
+/** The vault Rust is watching for us, or null. `key` also covers its folders. */
+let _watchedVault: { id: string; key: string } | null = null;
+
+/** Runs watcher starts and stops one at a time, in the order they were asked for. */
+let _fsWatchQueue: Promise<void> = Promise.resolve();
+
+/** True while a reload caused by a disk change is running. */
+let _diskReloadRunning = false;
+
+/** Retry timer for a tree refresh held back while the user is mid-action. */
+let _treeRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Vault whose saved settings (expanded folders, pins) are loaded. */
+let _loadedVaultId: string | null = null;
+
 /**
  * The absolute path of the folder currently selected/highlighted in the
  * file browser. Updated when the user single-clicks a directory node or
@@ -2278,7 +2293,9 @@ function buildAddRow(vaultId: string): HTMLElement {
  */
 function renderTreeContent(wrapper: HTMLElement): void {
   /* Remove any existing tree card / empty-state / loading / cap-notice content */
-  wrapper.querySelector(".file-tree-card, .file-browser-empty, .file-browser-loading")?.remove();
+  wrapper
+    .querySelectorAll(".file-tree-card, .file-browser-empty, .file-browser-loading")
+    .forEach((el) => el.remove());
   wrapper.querySelector(".file-browser-cap-notice")?.remove();
   wrapper.querySelectorAll(".file-tree-pinned-section").forEach((el) => el.remove());
 
@@ -3336,6 +3353,7 @@ export async function refreshVaultData(): Promise<void> {
   _pinItems = [];
   _bookmarkItems = [];
   await loadExpandedPaths(activeVault.id);
+  _loadedVaultId = activeVault.id;
 
   /* Fast path: vault-manager already has a loaded index — render immediately */
   const existing = vaultManager?.getVaultIndex?.();
@@ -4763,73 +4781,75 @@ function attachDragDropListeners(el: HTMLElement, _vaultId: string): void {
 
 // ── FS watcher integration ────────────────────────────────────────────────────
 
-/**
- * Start the Tauri vault-file-changed event listener.
- *
- * Uses `window.__TAURI_INTERNALS__.event.listen` (the IIFE-safe path) to
- * subscribe to the `"vault-file-changed"` event emitted by the Rust watcher.
- * Events are debounced at 300ms before triggering a vault index reload.
- *
- * The spec calls for invoking `watch_vault` here so the watcher is live for
- * as long as the plugin is enabled. If the Rust side debounces and emits,
- * we debounce again on the TS side to batch rapid storm events.
- */
-async function startFsWatcher(): Promise<void> {
-  const vault = (window as any).__MARKABLE_VAULT_MANAGER__?.getActiveVault?.();
-  if (!vault) return;
-
-  /* Start the Rust-side notify watcher for this vault */
-  try {
-    await (window as any).__TAURI_INTERNALS__?.invoke?.("watch_vault", {
-      vaultId: vault.id,
-      rootPaths: vault.rootPaths,
-    });
-  } catch (err) {
-    console.warn("[file-browser] watch_vault failed:", err);
+/** Resolve Tauri's `listen` from the window globals (the IIFE cannot import it). */
+function tauriListen(): ((event: string, handler: (event: any) => void) => Promise<() => void>) | null {
+  const globalListen = (window as any).__TAURI__?.event?.listen;
+  if (typeof globalListen === "function") return globalListen.bind((window as any).__TAURI__.event);
+  const internalsListen = (window as any).__TAURI_INTERNALS__?.event?.listen;
+  if (typeof internalsListen === "function") {
+    return internalsListen.bind((window as any).__TAURI_INTERNALS__.event);
   }
-
-  /* Subscribe to Tauri vault-file-changed events */
-  const tauriEvent = (window as any).__TAURI_INTERNALS__?.event ??
-                     (window as any).__TAURI__?.event;
-
-  if (tauriEvent?.listen) {
-    try {
-      _fsUnlisten = await tauriEvent.listen("vault-file-changed", (event: any) => {
-        handleFsEvent(event.payload);
-      });
-    } catch (err) {
-      console.warn("[file-browser] Failed to subscribe to vault-file-changed:", err);
-    }
-  }
+  return null;
 }
 
 /**
- * Stop the Tauri vault-file-changed event listener and un-watch the vault.
+ * Make the Rust watcher match the active vault: watch it while the plugin is
+ * enabled, move when the vault or its folders change, stop when there is none.
  *
- * Called during onDisable and when the active vault changes so the old vault's
- * watcher is cleaned up before a new one is started.
+ * Safe to call on every vault-changed event. That event also fires after each
+ * reload, so an unchanged vault keeps its watcher and no disk event is lost.
  */
-async function stopFsWatcher(): Promise<void> {
-  /* Unsubscribe the Tauri event listener */
-  if (_fsUnlisten) {
-    try { _fsUnlisten(); } catch { /* ignore */ }
-    _fsUnlisten = null;
-  }
+function syncFsWatcher(): Promise<void> {
+  _fsWatchQueue = _fsWatchQueue.then(applyFsWatcher).catch((err) => {
+    console.warn("[file-browser] watcher update failed:", err);
+  });
+  return _fsWatchQueue;
+}
 
-  /* Cancel any pending debounce timer */
-  if (_fsDebounceTimer !== null) {
-    clearTimeout(_fsDebounceTimer);
-    _fsDebounceTimer = null;
-  }
+async function applyFsWatcher(): Promise<void> {
+  const vault: VaultEntry | null = _enabled
+    ? (window as any).__MARKABLE_VAULT_MANAGER__?.getActiveVault?.() ?? null
+    : null;
+  await syncFsListener(vault !== null);
 
-  /* Tell Rust to stop watching */
-  const vault = (window as any).__MARKABLE_VAULT_MANAGER__?.getActiveVault?.();
-  if (!vault) return;
+  const key = vault ? JSON.stringify([vault.id, vault.rootPaths]) : null;
+  if (key === (_watchedVault?.key ?? null)) return;
+
+  const invoke = (window as any).__TAURI_INTERNALS__?.invoke;
+  /* Unwatch the vault we started, not whichever vault is active now. */
+  const previous = _watchedVault;
+  _watchedVault = null;
+  if (previous) {
+    try {
+      await invoke?.("unwatch_vault", { vaultId: previous.id });
+    } catch (err) {
+      console.warn("[file-browser] unwatch_vault failed:", err);
+    }
+  }
+  if (!vault || !key) return;
 
   try {
-    await (window as any).__TAURI_INTERNALS__?.invoke?.("unwatch_vault", { vaultId: vault.id });
+    await invoke?.("watch_vault", { vaultId: vault.id, rootPaths: vault.rootPaths });
+    _watchedVault = { id: vault.id, key };
   } catch (err) {
-    console.warn("[file-browser] unwatch_vault failed:", err);
+    console.warn("[file-browser] watch_vault failed:", err);
+  }
+}
+
+/** Hold exactly one `vault-file-changed` subscription while `wanted`. */
+async function syncFsListener(wanted: boolean): Promise<void> {
+  if (!wanted) {
+    try { _fsUnlisten?.(); } catch { /* ignore */ }
+    _fsUnlisten = null;
+    return;
+  }
+  if (_fsUnlisten) return;
+  try {
+    _fsUnlisten = (await tauriListen()?.("vault-file-changed", (event: any) => {
+      handleFsEvent(event.payload);
+    })) ?? null;
+  } catch (err) {
+    console.warn("[file-browser] Failed to subscribe to vault-file-changed:", err);
   }
 }
 
@@ -4855,9 +4875,51 @@ function handleFsEvent(payload: { vaultId?: string; eventType?: string; path?: s
 
   _fsDebounceTimer = setTimeout(() => {
     _fsDebounceTimer = null;
-    if (!_enabled) return;
-    void (window as any).__MARKABLE_VAULT_MANAGER__?.reloadVaultIndex?.();
+    if (_enabled) void reloadAfterDiskChange();
   }, 300);
+}
+
+async function reloadAfterDiskChange(): Promise<void> {
+  _diskReloadRunning = true;
+  try {
+    await (window as any).__MARKABLE_VAULT_MANAGER__?.reloadVaultIndex?.();
+  } catch (err) {
+    console.error("[file-browser] reload after disk change failed:", err);
+  } finally {
+    _diskReloadRunning = false;
+  }
+}
+
+/** True while redrawing the tree would throw away what the user is doing. */
+function isTreeBusy(): boolean {
+  return _contextMenu !== null ||
+    _activeDragPath !== null ||
+    !!_panelContainer?.querySelector(".tree-node-rename-input");
+}
+
+/**
+ * Redraw only the tree after a disk change.
+ *
+ * Every save of an open note is a disk change too, so this must not disturb
+ * the search box, its focus, the selected folder, or a rename in progress.
+ */
+async function refreshTreeAfterDiskChange(): Promise<void> {
+  if (_treeRefreshTimer !== null) { clearTimeout(_treeRefreshTimer); _treeRefreshTimer = null; }
+  if (!_enabled) return;
+  if (isTreeBusy()) {
+    _treeRefreshTimer = setTimeout(() => void refreshTreeAfterDiskChange(), 300);
+    return;
+  }
+  redrawTree();
+  clearEvaluationCache();
+  await triggerEvaluation();
+  if (_enabled && _smartFolders.length > 0 && !isTreeBusy()) redrawTree();
+}
+
+function redrawTree(): void {
+  const wrapper = _panelContainer?.querySelector<HTMLElement>(".file-browser-panel");
+  if (wrapper) renderTreeContent(wrapper);
+  else renderPanel();
 }
 
 // ── Plugin lifecycle ──────────────────────────────────────────────────────────
@@ -4895,8 +4957,15 @@ function handleFsEvent(payload: { vaultId?: string; eventType?: string; path?: s
  *   _enabled and cannot be split out without duplicating that guard.
  */
 function setupVaultSubscriptions(vaultManager: any): void {
-  _vaultChangedCb = (_vault: VaultEntry | null) => {
+  _vaultChangedCb = (vault: VaultEntry | null) => {
     if (!_enabled) return;
+    void syncFsWatcher();
+    if (_diskReloadRunning && vault && vault.id === _loadedVaultId) {
+      refreshTreeAfterDiskChange().catch((err) =>
+        console.warn("[file-browser] tree refresh failed:", err)
+      );
+      return;
+    }
     _searchQuery = "";
     /*
      * Clear the selected folder path on vault change. When the vault switches
@@ -5266,7 +5335,7 @@ const plugin = {
     }, 500);
 
     /* Start the file-system watcher for the active vault (Step 02b) */
-    void startFsWatcher();
+    void syncFsWatcher();
   },
 
   onDisable(api: MarkablePluginAPI): void {
@@ -5286,7 +5355,7 @@ const plugin = {
     closeContextMenu();
 
     /* Stop the file-system watcher (Step 02b) */
-    void stopFsWatcher();
+    void syncFsWatcher();
 
     /* Unsubscribe from vault-manager event bus */
     const vaultManager = (window as any).__MARKABLE_VAULT_MANAGER__;
@@ -5339,8 +5408,9 @@ const plugin = {
     _contextMenu = null;
     _contextMenuDismiss = null;
     _contextMenuEscHandler = null;
-    _fsUnlisten = null;
     _fsDebounceTimer = null;
+    if (_treeRefreshTimer !== null) { clearTimeout(_treeRefreshTimer); _treeRefreshTimer = null; }
+    _loadedVaultId = null;
     _activeDragPath = null;
     _lastFolderViewSet = new Set();
     // EC-15: null out the global so renderer card handlers become no-ops after

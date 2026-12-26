@@ -57,6 +57,19 @@ const vaultChangedListeners = new Set<VaultChangedCallback>();
 /** Registered listeners for incremental index update events (Phase 2b). */
 const indexUpdatedListeners = new Set<IndexUpdatedCallback>();
 
+/**
+ * Numbers each reload so overlapping rebuilds cannot finish out of order and
+ * put an older listing over a newer one.
+ */
+let reloadSequence = 0;
+let lastAppliedReload = 0;
+
+/** Debounce timer for rebuilding the index after a disk change. */
+let indexReloadTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** How long to wait after the last disk event before rebuilding the index. */
+const INDEX_RELOAD_DEBOUNCE_MS = 300;
+
 // ── Validation constants ──────────────────────────────────────────────────────
 
 /** Maximum allowed vault name length (characters). */
@@ -181,6 +194,39 @@ async function buildAndCacheIndex(vault: VaultEntry): Promise<VaultIndex> {
   return index;
 }
 
+/**
+ * Build a vault's index from disk, falling back to the saved cache only when
+ * the rebuild fails. The cache can predate files added outside the app.
+ */
+async function loadIndexFromDisk(vault: VaultEntry): Promise<VaultIndex | null> {
+  const cached = await loadCachedIndex(vault.id);
+  try {
+    return await buildAndCacheIndex(vault);
+  } catch (err) {
+    console.error(`[vault-manager] Failed to rebuild index for "${vault.id}":`, err);
+    return cached;
+  }
+}
+
+function clearIndexReloadTimer(): void {
+  if (indexReloadTimer !== null) {
+    clearTimeout(indexReloadTimer);
+    indexReloadTimer = null;
+  }
+}
+
+/**
+ * Rebuild the active vault index shortly after a disk change.
+ * Rapid events collapse into one rebuild.
+ */
+function scheduleIndexReload(): void {
+  clearIndexReloadTimer();
+  indexReloadTimer = setTimeout(() => {
+    indexReloadTimer = null;
+    void reloadVaultIndex();
+  }, INDEX_RELOAD_DEBOUNCE_MS);
+}
+
 // ── Public API ────────────────────────────────────────────────────────────────
 
 /**
@@ -191,12 +237,10 @@ async function buildAndCacheIndex(vault: VaultEntry): Promise<VaultIndex> {
  * 1. Read the `vaults` array and `activeVaultId` from settings.
  * 2. Validate that `activeVaultId` references an existing vault (EC-11).
  *    If not, reset it to null and persist the correction.
- * 3. If a valid `activeVaultId` exists, activate that vault (load its index).
+ * 3. If a valid `activeVaultId` exists, activate that vault and rebuild its
+ *    index from disk so files added while the app was closed appear.
  */
 export async function init(): Promise<void> {
-  // NOTE (Phase 2): Per-entry staleness checking (comparing individual file modified
-  // timestamps via list_vault_files) is deferred to Phase 2. Phase 1 only detects
-  // whole-index corruption (EC-06) and triggers a full rebuild in that case.
   const settings = getCurrentSettings();
   const vaults = settings.vaults ?? [];
   const savedId = settings.activeVaultId ?? null;
@@ -215,19 +259,15 @@ export async function init(): Promise<void> {
       return;
     }
 
-    // Valid saved vault — activate it without emitting the vaultChanged event
-    // (this is init, not a user-triggered switch; the UI renders after init).
+    // Show the saved index first, then rebuild from disk. init() is non-blocking
+    // in main.ts, so the file browser may already have drawn the saved listing;
+    // reloadVaultIndex() tells it when the fresh one is ready.
     activeVault = found;
-    vaultIndex = await loadCachedIndex(found.id);
-    if (vaultIndex === null) {
-      // No cache or corrupt cache — build fresh (EC-06).
-      try {
-        vaultIndex = await buildAndCacheIndex(found);
-      } catch (err) {
-        console.error(`[vault-manager] Failed to build index on init:`, err);
-        vaultIndex = null;
-      }
-    }
+    emitVaultChanged(activeVault);
+    const cached = await loadCachedIndex(found.id);
+    if (getActiveVault()?.id !== found.id) return;
+    vaultIndex = cached;
+    await reloadVaultIndex();
   } else {
     activeVault = null;
     vaultIndex = null;
@@ -307,16 +347,8 @@ export async function switchVault(id: string): Promise<void> {
     ),
   }));
 
-  // Load or build the index. This is the async step that can be raced.
-  let newIndex: VaultIndex | null = null;
-  try {
-    newIndex = await loadCachedIndex(id);
-    if (newIndex === null) {
-      newIndex = await buildAndCacheIndex(target);
-    }
-  } catch (err) {
-    console.error(`[vault-manager] Failed to load/build index for vault "${id}":`, err);
-  }
+  // Rebuild from disk so a vault switch does not keep a stale cache.
+  const newIndex = await loadIndexFromDisk(target);
 
   // EC-13: Discard this result if a newer switch superseded us.
   if (switchGeneration !== myGeneration) {
@@ -557,8 +589,16 @@ export async function reloadVaultIndex(): Promise<void> {
   if (!activeVault) return;
 
   const currentVault = activeVault;
+  const sequence = ++reloadSequence;
   try {
-    vaultIndex = await buildAndCacheIndex(currentVault);
+    const rebuilt = await buildAndCacheIndex(currentVault);
+    // The vault was switched or unmounted during the rebuild: this listing
+    // belongs to the old vault, and the switch emits its own event.
+    if (activeVault?.id !== currentVault.id) return;
+    if (sequence > lastAppliedReload) {
+      vaultIndex = rebuilt;
+      lastAppliedReload = sequence;
+    }
   } catch (err) {
     console.error(`[vault-manager] reloadVaultIndex failed:`, err);
   }
@@ -620,10 +660,10 @@ export function offIndexUpdated(cb: IndexUpdatedCallback): void {
 export function handleFileChangedEvent(event: VaultFileChangedEvent): void {
   // Only process events for the active vault.
   if (!activeVault || event.vaultId !== activeVault.id) return;
-  if (!vaultIndex) return;
 
-  // Emit to subscribers (they may trigger their own async re-parse if needed).
+  // Emit to subscribers, then rebuild so getVaultIndex() includes the change.
   emitIndexUpdated(event);
+  scheduleIndexReload();
 }
 
 // ── Test helpers ──────────────────────────────────────────────────────────────
@@ -640,6 +680,9 @@ export function _resetForTests(): void {
   switchGeneration = 0;
   vaultChangedListeners.clear();
   indexUpdatedListeners.clear();
+  clearIndexReloadTimer();
+  reloadSequence = 0;
+  lastAppliedReload = 0;
 }
 
 // ── Window global (for IIFE plugin access) ───────────────────────────────────
@@ -651,7 +694,7 @@ export function _resetForTests(): void {
  * Set up by main.ts after init() completes.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-(window as any).__MARKABLE_VAULT_MANAGER__ = {
+const vaultManagerGlobal = {
   init,
   createVault,
   deleteVault,
@@ -668,3 +711,12 @@ export function _resetForTests(): void {
   offIndexUpdated,
   handleFileChangedEvent,
 };
+
+// The File Browser IIFE used to bundle this module and replace the live
+// manager with an empty copy. Keep the first instance, which is the one
+// main.ts initializes.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+if (!(window as any).__MARKABLE_VAULT_MANAGER__) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  (window as any).__MARKABLE_VAULT_MANAGER__ = vaultManagerGlobal;
+}

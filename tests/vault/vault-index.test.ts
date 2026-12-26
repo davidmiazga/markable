@@ -62,6 +62,7 @@ import {
   offVaultChanged,
   onIndexUpdated,
   offIndexUpdated,
+  handleFileChangedEvent,
   _resetForTests,
 } from "../../src/lib/vault-manager";
 import { getCurrentSettings, updateSettings } from "../../src/lib/settings";
@@ -211,6 +212,7 @@ describe("init()", () => {
 
     // Simulate cached index load (get_vault_index returns JSON string).
     mockInvokeOnce(JSON.stringify(makeIndex("vault-1")));
+    mockBuildIndex("vault-1");
 
     await init();
     expect(getActiveVault()?.id).toBe("vault-1");
@@ -259,10 +261,14 @@ describe("init()", () => {
 
     const idx = makeIndex("v-cached");
     mockInvokeOnce(JSON.stringify(idx));
+    mockBuildIndex("v-cached");
 
     await init();
     expect(getVaultIndex()).not.toBeNull();
     expect(getVaultIndex()!.vaultId).toBe("v-cached");
+    expect(invoke).toHaveBeenCalledWith("build_vault_index", expect.objectContaining({
+      vaultId: "v-cached",
+    }));
   });
 
   it("corrupt cached index triggers rebuild (EC-06)", async () => {
@@ -613,14 +619,11 @@ describe("switchVault()", () => {
     // Vault A: fake a slow index build by not resolving until vault B is requested.
     // We simulate by sequencing mock responses so B's build resolves first.
 
-    // Vault A invokes: get_vault_index → null, build_vault_index → slow
-    (invoke as Mock)
-      .mockResolvedValueOnce(null)   // A: get_vault_index
-      .mockResolvedValueOnce(makeIndex("vault-a")) // A: build_vault_index
-      .mockResolvedValueOnce(undefined) // A: save_vault_index
-      .mockResolvedValueOnce(null)   // B: get_vault_index
-      .mockResolvedValueOnce(makeIndex("vault-b")) // B: build_vault_index
-      .mockResolvedValueOnce(undefined); // B: save_vault_index
+    (invoke as Mock).mockImplementation(async (cmd: string, args?: { vaultId?: string }) => {
+      if (cmd === "get_vault_index") return null;
+      if (cmd === "build_vault_index") return makeIndex(args?.vaultId ?? "vault-b");
+      return undefined;
+    });
 
     const switchA = switchVault("vault-a");
     const switchB = switchVault("vault-b");
@@ -855,6 +858,149 @@ describe("Event bus", () => {
     offIndexUpdated(cb);
 
     expect(cb).toHaveBeenCalledWith(expect.objectContaining({ eventType: "modified" }));
+  });
+
+  it("init rebuilds the index from disk even when a cache exists", async () => {
+    const vault = {
+      id: "v-stale",
+      name: "Stale",
+      rootPaths: ["/notes"],
+      created: new Date().toISOString(),
+      lastOpened: new Date().toISOString(),
+      excludePatterns: [],
+      maxIndexSize: 500,
+    };
+    setSettings({ vaults: [vault], activeVaultId: "v-stale" });
+    mockInvokeOnce(JSON.stringify(makeIndex("v-stale", 1)));
+    const fresh = makeIndex("v-stale", 4);
+    mockInvokeOnce(fresh);
+    mockInvokeOnce(undefined);
+    const cb = vi.fn();
+    onVaultChanged(cb);
+
+    await init();
+
+    expect(getVaultIndex()!.entries).toHaveLength(4);
+    // The file browser may have drawn the saved listing already.
+    expect(cb).toHaveBeenCalledWith(expect.objectContaining({ id: "v-stale" }));
+  });
+
+  it("init keeps the saved index when the rebuild fails", async () => {
+    setSettings({
+      vaults: [
+        { id: "v-off", name: "Off", rootPaths: ["/off"], created: "", lastOpened: "", excludePatterns: [], maxIndexSize: 500 },
+      ],
+      activeVaultId: "v-off",
+    });
+    mockInvokeOnce(JSON.stringify(makeIndex("v-off", 3)));
+    (invoke as Mock).mockRejectedValueOnce(new Error("disk not mounted"));
+
+    await init();
+
+    expect(getVaultIndex()!.entries).toHaveLength(3);
+  });
+
+  it("a rebuild that finishes after a vault switch does not replace the new vault's index", async () => {
+    setSettings({
+      vaults: ["slow-a", "next-b"].map((id) => (
+        { id, name: id, rootPaths: [`/${id}`], created: "", lastOpened: "", excludePatterns: [], maxIndexSize: 500 }
+      )),
+      activeVaultId: null,
+    });
+    let finishSlow = (): void => {};
+    let hold = false;
+    (invoke as Mock).mockImplementation((cmd: string, args: { vaultId: string }) => {
+      if (cmd !== "build_vault_index") return Promise.resolve(null);
+      if (!hold || args.vaultId !== "slow-a") return Promise.resolve(makeIndex(args.vaultId));
+      return new Promise((resolve) => { finishSlow = () => resolve(makeIndex("slow-a")); });
+    });
+    await switchVault("slow-a");
+
+    hold = true;
+    const reload = reloadVaultIndex();
+    await switchVault("next-b");
+    finishSlow();
+    await reload;
+
+    expect(getVaultIndex()!.vaultId).toBe("next-b");
+  });
+
+  it("overlapping rebuilds keep the newest listing", async () => {
+    setSettings({
+      vaults: [
+        { id: "lap", name: "L", rootPaths: ["/l"], created: "", lastOpened: "", excludePatterns: [], maxIndexSize: 500 },
+      ],
+      activeVaultId: null,
+    });
+    mockInvokeOnce(null);
+    mockBuildIndex("lap");
+    await switchVault("lap");
+
+    const finish: ((count: number) => void)[] = [];
+    (invoke as Mock).mockImplementation((cmd: string) =>
+      cmd === "build_vault_index"
+        ? new Promise((resolve) => finish.push((count) => resolve(makeIndex("lap", count))))
+        : Promise.resolve(undefined));
+    const older = reloadVaultIndex();
+    const newer = reloadVaultIndex();
+    finish[1](7);
+    await newer;
+    finish[0](6);
+    await older;
+
+    expect(getVaultIndex()!.entries).toHaveLength(7);
+  });
+
+  it("handleFileChangedEvent reloads the index for the active vault", async () => {
+    vi.useFakeTimers();
+    setSettings({
+      vaults: [
+        { id: "watch-v", name: "W", rootPaths: ["/w"], created: "", lastOpened: "", excludePatterns: [], maxIndexSize: 500 },
+      ],
+      activeVaultId: null,
+    });
+    mockInvokeOnce(null);
+    mockBuildIndex("watch-v");
+    await switchVault("watch-v");
+
+    vi.clearAllMocks();
+    mockInvokeOnce(makeIndex("watch-v", 6));
+    mockInvokeOnce(undefined);
+
+    handleFileChangedEvent({
+      vaultId: "watch-v",
+      eventType: "created",
+      path: "/w/FinderDropNote.md",
+    });
+    expect(invoke).not.toHaveBeenCalledWith("build_vault_index", expect.anything());
+
+    await vi.advanceTimersByTimeAsync(310);
+    expect(getVaultIndex()!.entries).toHaveLength(6);
+
+    vi.useRealTimers();
+  });
+
+  it("handleFileChangedEvent ignores events for another vault", async () => {
+    vi.useFakeTimers();
+    setSettings({
+      vaults: [
+        { id: "watch-v", name: "W", rootPaths: ["/w"], created: "", lastOpened: "", excludePatterns: [], maxIndexSize: 500 },
+      ],
+      activeVaultId: null,
+    });
+    mockInvokeOnce(null);
+    mockBuildIndex("watch-v");
+    await switchVault("watch-v");
+
+    vi.clearAllMocks();
+    handleFileChangedEvent({
+      vaultId: "other-vault",
+      eventType: "created",
+      path: "/other/note.md",
+    });
+    await vi.advanceTimersByTimeAsync(310);
+    expect(invoke).not.toHaveBeenCalled();
+    vi.useRealTimers();
   });
 });
 
