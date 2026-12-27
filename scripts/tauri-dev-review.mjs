@@ -6,7 +6,7 @@
  * command stays on this checkout. After the card is accepted, the worktree is
  * gone and this command is the main checkout again.
  */
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -37,11 +37,43 @@ function reviewCheckout() {
   return { id: reviews[0].id, dir: resolve(root, reviews[0].worktree_path) };
 }
 
+function freeDevPort() {
+  if (args[0] !== "dev") return;
+  let stopped = false;
+  try {
+    const listeners = execFileSync("lsof", ["-nP", "-iTCP:1420", "-sTCP:LISTEN", "-t"], {
+      encoding: "utf8",
+    });
+    for (const pid of listeners.split(/\s+/).filter(Boolean)) {
+      try {
+        process.kill(Number(pid), "SIGTERM");
+        stopped = true;
+        console.log("Stopped the dev server already using port 1420");
+      } catch {
+        /* already gone */
+      }
+    }
+  } catch {
+    /* port is free */
+  }
+  if (!stopped) return;
+  const deadline = Date.now() + 2000;
+  while (Date.now() < deadline) {
+    try {
+      execFileSync("lsof", ["-nP", "-iTCP:1420", "-sTCP:LISTEN", "-t"], { stdio: "ignore" });
+    } catch {
+      break;
+    }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+  }
+}
+
 const review = reviewCheckout();
 const cwd = review?.dir ?? root;
 if (review) {
   console.log(`Review ${review.id}: npm run tauri dev is using ${review.dir}`);
 }
+freeDevPort();
 
 const tauri = join(root, "node_modules", ".bin", "tauri");
 const child = spawn(tauri, args, { cwd, stdio: "inherit" });
